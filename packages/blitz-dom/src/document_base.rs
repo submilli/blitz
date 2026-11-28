@@ -199,10 +199,20 @@ impl BaseDocument {
         self.dirty_base_documents.remove(&document);
     }
 
+    pub(crate) fn document_base_target(&self, node: NodeId) -> Option<&str> {
+        let base = self.first_base_with(self.node_document(node), "target")?;
+        self.null_attribute(base, "target")
+            .map(|attr| attr.value.as_str_lossy())
+    }
+
     fn first_base_in(&self, root: NodeId) -> Option<NodeId> {
+        self.first_base_with(root, "href")
+    }
+
+    fn first_base_with(&self, root: NodeId, attribute: &str) -> Option<NodeId> {
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            if self.is_html_base(node) && self.null_attribute(node, "href").is_some() {
+            if self.is_html_base(node) && self.null_attribute(node, attribute).is_some() {
                 return Some(node);
             }
             pending.extend(self.nodes[node].children.iter().rev().copied());

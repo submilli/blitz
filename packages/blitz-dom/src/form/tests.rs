@@ -95,3 +95,89 @@ fn empty_submitter_action_uses_its_document_url_instead_of_the_base() {
         "https://page.test/original?"
     );
 }
+
+#[test]
+fn malformed_post_action_emits_a_bodyless_blocked_navigation() {
+    let navigation = Arc::new(Navigation::default());
+    let mut doc = BaseDocument::new(DocumentConfig {
+        base_url: Some("https://form.test/page".into()),
+        navigation_provider: Some(navigation.clone()),
+        ..Default::default()
+    });
+    let root = doc.root_node().id;
+    let form = element(
+        &mut doc,
+        root,
+        "form",
+        &[("method", "post"), ("action", "http://[")],
+    );
+    element(
+        &mut doc,
+        form,
+        "input",
+        &[("name", "field"), ("value", "value")],
+    );
+    doc.submit_form_with_overrides(form, None, &Default::default());
+    let seen = navigation.0.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let request = &seen[0];
+    assert_eq!(request.source_document, doc.id());
+    assert_eq!(request.url.as_str(), "about:blank#blocked");
+    assert_eq!(request.method.as_str(), "GET");
+    assert!(request.content_type.is_none());
+    assert!(matches!(
+        request.document_resource,
+        blitz_traits::net::Body::Empty
+    ));
+}
+
+#[test]
+fn dialog_method_with_a_malformed_action_does_not_navigate() {
+    let navigation = Arc::new(Navigation::default());
+    let mut doc = BaseDocument::new(DocumentConfig {
+        navigation_provider: Some(navigation.clone()),
+        ..Default::default()
+    });
+    let root = doc.root_node().id;
+    let form = element(
+        &mut doc,
+        root,
+        "form",
+        &[("method", "dialog"), ("action", "http://[")],
+    );
+    doc.submit_form_with_overrides(form, None, &Default::default());
+    assert!(navigation.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn malformed_action_does_not_redirect_the_source_for_another_target() {
+    let navigation = Arc::new(Navigation::default());
+    let mut doc = BaseDocument::new(DocumentConfig {
+        navigation_provider: Some(navigation.clone()),
+        ..Default::default()
+    });
+    let root = doc.root_node().id;
+    let html = element(&mut doc, root, "html", &[]);
+    let head = element(&mut doc, html, "head", &[]);
+    element(&mut doc, head, "base", &[("target", "existing")]);
+    let form = element(&mut doc, html, "form", &[("action", "http://[")]);
+    doc.submit_form_with_overrides(form, None, &Default::default());
+    let button = element(&mut doc, form, "button", &[("formtarget", "_SeLf")]);
+    doc.submit_form(form, button);
+    assert_eq!(navigation.0.lock().unwrap().len(), 1);
+    doc.mutate().set_attribute(
+        form,
+        QualName::new(None, ns!(), "target".into()),
+        "existing",
+    );
+    doc.submit_form_with_overrides(form, None, &Default::default());
+    doc.mutate()
+        .set_attribute(form, QualName::new(None, ns!(), "target".into()), "");
+    doc.submit_form_with_overrides(form, None, &Default::default());
+    doc.mutate()
+        .set_attribute(form, QualName::new(None, ns!(), "target".into()), "_self");
+    doc.mutate()
+        .set_attribute(button, QualName::new(None, ns!(), "formtarget".into()), "");
+    doc.submit_form(form, button);
+    assert_eq!(navigation.0.lock().unwrap().len(), 1);
+}

@@ -31,6 +31,7 @@ pub struct SubmitterOverrides {
     action: Option<String>,
     method: Option<String>,
     enctype: Option<String>,
+    target: Option<String>,
 }
 
 impl BaseDocument {
@@ -61,6 +62,7 @@ impl BaseDocument {
             }),
             method: get(local_name!("formmethod")),
             enctype: get(local_name!("formenctype")),
+            target: get(local_name!("formtarget")),
         }
     }
 
@@ -92,19 +94,39 @@ impl BaseDocument {
             .and_then(|method| method.parse::<FormMethod>().ok())
             .unwrap_or(FormMethod::Get);
 
+        if matches!(method, FormMethod::Dialog) {
+            return;
+        }
+
         let action = overrides
             .action
             .as_deref()
             .or_else(|| element.attr(local_name!("action")))
             .unwrap_or_default();
 
-        // "Parse a URL given action... If this fails, return."
         let parsed_action = if action.is_empty() {
             Some(self.document_url(node_id))
         } else {
             self.resolve_url(node_id, action)
         };
         let Some(mut parsed_action) = parsed_action else {
+            // Chromium replaces the page with a local blank document for a malformed
+            // action. This submission still supersedes an earlier navigation.
+            let target = overrides
+                .target
+                .as_deref()
+                .or_else(|| element.attr(local_name!("target")))
+                .filter(|target| !target.is_empty())
+                .or_else(|| self.document_base_target(node_id))
+                .unwrap_or_default();
+            // This provider navigates the current document. A named or external
+            // target needs browsing-context resolution by the embedder.
+            if !target.is_empty() && !target.eq_ignore_ascii_case("_self") {
+                return;
+            }
+            let blocked = url::Url::parse("about:blank#blocked").expect("constant blocked URL");
+            self.navigation_provider
+                .navigate_to(NavigationOptions::new(blocked, None, self.id()));
             return;
         };
 
