@@ -724,6 +724,16 @@ pub(crate) fn handle_click(
                 }
                 local_name!("a") => {
                     if let Some(href) = el.attr(local_name!("href")).map(str::to_string) {
+                        let policy = if el.name.ns != markup5ever::ns!(html) {
+                            ""
+                        } else if el
+                            .attr_dom(local_name!("rel"))
+                            .is_some_and(|rel| rel.contains_ascii_token("noreferrer"))
+                        {
+                            "no-referrer"
+                        } else {
+                            el.referrer_policy()
+                        };
                         if let Some(url) = doc.resolve_url(node_id, &href) {
                             // If the link only differs from the current document URL by its
                             // fragment (this includes links whose href is just `#fragment`),
@@ -737,11 +747,10 @@ pub(crate) fn handle_click(
                                     doc.scroll_to_fragment(url.fragment().unwrap_or_default());
                                 }
                             } else {
-                                doc.navigation_provider.navigate_to(NavigationOptions::new(
-                                    url,
-                                    None,
-                                    doc.id(),
-                                ));
+                                doc.navigation_provider.navigate_link(
+                                    NavigationOptions::new(url, None, doc.id()),
+                                    policy,
+                                );
                             }
                         } else {
                             #[cfg(feature = "tracing")]

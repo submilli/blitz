@@ -75,6 +75,27 @@ impl DomString {
         }
     }
 
+    /// Scan a space-separated HTML token list without allocating a scalar projection.
+    pub fn contains_ascii_token(&self, keyword: &str) -> bool {
+        if keyword.is_empty() || !keyword.is_ascii() {
+            return false;
+        }
+        match &self.0 {
+            Repr::Utf8(text) => text
+                .split_ascii_whitespace()
+                .any(|token| token.eq_ignore_ascii_case(keyword)),
+            Repr::Utf16 { units, .. } => units
+                .split(|unit| u8::try_from(*unit).is_ok_and(|byte| byte.is_ascii_whitespace()))
+                .any(|token| {
+                    token.len() == keyword.len()
+                        && token.iter().zip(keyword.bytes()).all(|(&unit, expected)| {
+                            u8::try_from(unit)
+                                .is_ok_and(|byte| byte.eq_ignore_ascii_case(&expected))
+                        })
+                }),
+        }
+    }
+
     /// Constant-time upper bound on code units, without creating a projection.
     pub fn utf16_len_bound(&self) -> usize {
         match &self.0 {

@@ -231,6 +231,32 @@ impl Default for LayoutData {
 pub(crate) static DEFAULT_LAYOUT_DATA: LayoutData = LayoutData::new();
 
 impl ElementData {
+    /// The [referrer policy attribute]'s state: a keyword, matched ASCII
+    /// case-insensitively, or the empty string for a missing or invalid value.
+    ///
+    /// [referrer policy attribute]: https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attribute
+    pub(crate) fn referrer_policy(&self) -> &'static str {
+        const POLICIES: [&str; 8] = [
+            "no-referrer",
+            "no-referrer-when-downgrade",
+            "same-origin",
+            "origin",
+            "strict-origin",
+            "origin-when-cross-origin",
+            "strict-origin-when-cross-origin",
+            "unsafe-url",
+        ];
+        self.attr_dom(local_name!("referrerpolicy"))
+            .filter(|value| value.utf16_len_bound() <= "strict-origin-when-cross-origin".len())
+            .map(crate::DomString::as_str_lossy)
+            .and_then(|value| {
+                POLICIES
+                    .into_iter()
+                    .find(|policy| value.eq_ignore_ascii_case(policy))
+            })
+            .unwrap_or("")
+    }
+
     /// This element's layout output state, or a shared default if layout has
     /// never written to this element.
     #[inline]

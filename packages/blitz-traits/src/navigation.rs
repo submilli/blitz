@@ -9,6 +9,12 @@ use crate::net::{Body, Request};
 /// or submitting a form.
 pub trait NavigationProvider: Send + Sync + 'static {
     fn navigate_to(&self, options: NavigationOptions);
+    /// Follow a hyperlink with its canonical referrer policy. An empty policy
+    /// inherits the initiating document's policy.
+    fn navigate_link(&self, options: NavigationOptions, _referrer_policy: &str) {
+        self.navigate_to(options);
+    }
+
     /// Request navigation of another browsing context. Only an embedder with a
     /// browsing-context tree can resolve the name and authorize the navigation.
     fn navigate_target(&self, _target: &crate::DomString, _options: NavigationOptions) {}

@@ -527,7 +527,7 @@ impl DocumentMutator<'_> {
             .get_node(node)?
             .element_data()
             .filter(|e| is_html_img(e))?;
-        Some(referrer_policy(element))
+        Some(element.referrer_policy())
     }
 
     /// A changed referrer policy state is a relevant mutation.
@@ -543,7 +543,7 @@ impl DocumentMutator<'_> {
             .doc
             .get_node(node)
             .and_then(|n| n.element_data())
-            .map(referrer_policy);
+            .map(ElementData::referrer_policy);
         if after.is_some_and(|after| after != before) {
             self.queue_image_update(node);
         }
@@ -595,31 +595,6 @@ pub(crate) fn natural_size(image: &ImageData) -> (u32, u32) {
         }
         ImageData::None => (0, 0),
     }
-}
-
-/// The [referrer policy attribute]'s state: a keyword, matched ASCII
-/// case-insensitively, or the empty string for a missing or invalid value.
-///
-/// [referrer policy attribute]: https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attribute
-fn referrer_policy(element: &ElementData) -> &'static str {
-    const POLICIES: [&str; 8] = [
-        "no-referrer",
-        "no-referrer-when-downgrade",
-        "same-origin",
-        "origin",
-        "strict-origin",
-        "origin-when-cross-origin",
-        "strict-origin-when-cross-origin",
-        "unsafe-url",
-    ];
-    element
-        .attr(local_name!("referrerpolicy"))
-        .and_then(|value| {
-            POLICIES
-                .into_iter()
-                .find(|policy| value.eq_ignore_ascii_case(policy))
-        })
-        .unwrap_or("")
 }
 
 pub(crate) fn is_html_img(element: &ElementData) -> bool {

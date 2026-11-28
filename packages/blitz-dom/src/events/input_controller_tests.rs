@@ -150,6 +150,52 @@ fn fragment_navigation_reaches_embedder_and_honors_click_cancellation() {
 }
 
 #[test]
+fn hyperlink_activation_passes_the_canonical_policy_to_the_embedder() {
+    #[derive(Default)]
+    struct Links(std::sync::Mutex<Vec<String>>);
+    impl NavigationProvider for Links {
+        fn navigate_to(&self, _: NavigationOptions) {
+            panic!("expected hyperlink metadata")
+        }
+        fn navigate_link(&self, options: NavigationOptions, policy: &str) {
+            assert_eq!(options.url.as_str(), "https://a.test/next");
+            self.0.lock().unwrap().push(policy.to_owned());
+        }
+    }
+    let (mut doc, target) = document("a");
+    let links = Arc::new(Links::default());
+    doc.set_navigation_provider(links.clone());
+    doc.mutate()
+        .set_attribute(target, QualName::new(None, ns!(), "href".into()), "/next");
+    for (policy, rel) in [
+        ("invalid", ""),
+        ("OrIgIn", "noopener"),
+        ("unsafe-url", "external NoReFeRrEr"),
+    ] {
+        for (name, value) in [("referrerpolicy", policy), ("rel", rel)] {
+            doc.mutate()
+                .set_attribute(target, QualName::new(None, ns!(), name.into()), value);
+        }
+        let click = doc.nodes[target].synthetic_click_event(keyboard_types::Modifiers::empty());
+        EventDriver::new(&mut doc, Recorder(Log::default()))
+            .handle_dom_event(DomEvent::new(target, click));
+    }
+    let parent = doc.nodes[target].parent.unwrap();
+    let foreign = doc
+        .mutate()
+        .create_element(QualName::new(None, "urn:test".into(), "a".into()), vec![]);
+    doc.mutate().append_children(parent, &[foreign]);
+    for (name, value) in [("href", "/next"), ("referrerpolicy", "unsafe-url")] {
+        doc.mutate()
+            .set_attribute(foreign, QualName::new(None, ns!(), name.into()), value);
+    }
+    let click = doc.nodes[foreign].synthetic_click_event(keyboard_types::Modifiers::empty());
+    EventDriver::new(&mut doc, Recorder(Log::default()))
+        .handle_dom_event(DomEvent::new(foreign, click));
+    assert_eq!(*links.0.lock().unwrap(), ["", "origin", "no-referrer", ""]);
+}
+
+#[test]
 fn programmatic_checkable_click_preserves_existing_focus() {
     let (mut doc, target) = document("input");
     doc.mutate().set_attribute(
