@@ -105,6 +105,25 @@ fn get_fragment_target_matches_named_anchor() {
 }
 
 #[test]
+fn named_fragment_targets_follow_html_document_tree_order() {
+    let mut doc = layout_doc(
+        "<svg><a name='mark'></a></svg><a id='first' name='mark'></a><a id='second' name='mark'></a>",
+    );
+    let first = doc.get_element_by_id("first").unwrap();
+    let second = doc.get_element_by_id("second").unwrap();
+    let body = doc.find_body_node().unwrap().id;
+    assert_eq!(doc.get_fragment_target("mark"), Some(first));
+    doc.mutate().append_children(body, &[first]);
+    assert_eq!(doc.get_fragment_target("mark"), Some(second));
+}
+
+#[test]
+fn empty_document_has_no_top_scroll_target() {
+    let mut doc = blitz_dom::BaseDocument::new(DocumentConfig::default());
+    assert!(!doc.scroll_to_fragment("top"));
+}
+
+#[test]
 fn get_fragment_target_returns_none_for_unknown() {
     let doc = layout_doc(HTML);
     assert_eq!(doc.get_fragment_target("does-not-exist"), None);
@@ -142,6 +161,17 @@ fn scroll_to_fragment_unknown_returns_false() {
     let mut doc = layout_doc(HTML);
     assert!(!doc.scroll_to_fragment("does-not-exist"));
     assert_eq!(doc.viewport_scroll().y, 0.0);
+}
+
+#[test]
+fn smooth_fragment_projects_the_destination_before_animation_advances() {
+    let mut doc = layout_doc(&format!(
+        "<style>html{{scroll-behavior:smooth}}</style>{HTML}"
+    ));
+    let rect = doc.scroll_to_fragment_rect("target").unwrap();
+    assert_eq!(rect.y0, 0.0);
+    assert_eq!(doc.viewport_scroll().y, 0.0);
+    assert!(doc.is_animating());
 }
 
 #[test]

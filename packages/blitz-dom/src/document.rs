@@ -2547,10 +2547,12 @@ impl BaseDocument {
         }
 
         // Fall back to a named anchor: `<a name="...">`
-        self.nodes.iter().find_map(|(id, node)| {
-            let el = node.element_data()?;
-            (el.name.local == local_name!("a") && el.attr(local_name!("name")) == Some(fragment))
-                .then_some(id)
+        TreeTraverser::new(self).find(|&id| {
+            self.nodes[id].element_data().is_some_and(|el| {
+                el.name.ns == markup5ever::ns!(html)
+                    && el.name.local == local_name!("a")
+                    && el.attr(local_name!("name")) == Some(fragment)
+            })
         })
     }
 

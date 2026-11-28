@@ -563,7 +563,7 @@ impl BaseDocument {
         // An empty fragment, or the special "top" fragment when no matching element exists,
         // scrolls to the top of the document.
         if decoded.is_empty() || decoded.eq_ignore_ascii_case("top") {
-            return Some(None);
+            return self.try_root_element().map(|_| None);
         }
 
         None
@@ -574,23 +574,39 @@ impl BaseDocument {
         fragment: &str,
         behavior: ScrollBehavior,
     ) -> bool {
-        match self.resolve_fragment_scroll_target(fragment) {
-            Some(Some(node_id)) => {
-                self.scroll_into_view(
-                    node_id,
-                    behavior,
-                    ScrollLogicalPosition::Start,
-                    ScrollLogicalPosition::Nearest,
-                );
-                true
+        let Some(target) = self.resolve_fragment_scroll_target(fragment) else {
+            return false;
+        };
+        self.scroll_fragment_target(target, behavior);
+        true
+    }
+
+    fn scroll_fragment_target(
+        &mut self,
+        target: Option<NodeId>,
+        behavior: ScrollBehavior,
+    ) -> Option<kurbo::Rect> {
+        match target {
+            Some(node) => self.scroll_box_into_view(
+                node,
+                None,
+                behavior,
+                ScrollLogicalPosition::Start,
+                ScrollLogicalPosition::Nearest,
+            ),
+            None => {
+                let root = self.try_root_element()?.id;
+                self.scroll_to(root, 0.0, 0.0, behavior);
+                Some(kurbo::Rect::ZERO)
             }
-            Some(None) => {
-                let root_id = self.root_element().id;
-                self.scroll_to(root_id, 0.0, 0.0, behavior);
-                true
-            }
-            None => false,
         }
+    }
+
+    /// Scroll a fragment destination and project its final position into viewport
+    /// coordinates for an embedder continuing through ancestor documents.
+    pub fn scroll_to_fragment_rect(&mut self, fragment: &str) -> Option<kurbo::Rect> {
+        let target = self.resolve_fragment_scroll_target(fragment)?;
+        self.scroll_fragment_target(target, ScrollBehavior::Auto)
     }
 
     /// Scroll to the element targeted by the given URL fragment (the `#...` part of a URL).

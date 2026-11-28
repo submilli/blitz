@@ -184,26 +184,34 @@ impl BaseDocument {
             ScrollBehavior::Instant,
             ScrollLogicalPosition::Nearest,
             ScrollLogicalPosition::Nearest,
-        );
-        let rect = self.embedded_client_rect_until(host, rect, None)?;
-        Some(kurbo::Rect::new(
-            rect.x,
-            rect.y,
-            rect.x + rect.width,
-            rect.y + rect.height,
-        ))
+        )
     }
 
-    fn scroll_box_into_view(
+    /// Continue a fragment scroll at the block-start edge of the embedding viewport.
+    pub fn scroll_embedded_fragment_into_view(
+        &mut self,
+        host: NodeId,
+        rect: kurbo::Rect,
+    ) -> Option<kurbo::Rect> {
+        self.scroll_box_into_view(
+            host,
+            Some(rect),
+            ScrollBehavior::Auto,
+            ScrollLogicalPosition::Start,
+            ScrollLogicalPosition::Nearest,
+        )
+    }
+
+    pub(super) fn scroll_box_into_view(
         &mut self,
         node_id: NodeId,
         embedded_rect: Option<kurbo::Rect>,
         behavior: ScrollBehavior,
         vertical: ScrollLogicalPosition,
         horizontal: ScrollLogicalPosition,
-    ) {
+    ) -> Option<kurbo::Rect> {
         if !self.has_rendered_boxes(node_id) {
-            return;
+            return None;
         }
         let mut planned = Vec::new();
         let root = self.try_root_element().map(|node| node.id);
@@ -281,9 +289,15 @@ impl BaseDocument {
                 break;
             }
         }
+        // Project while smooth scrollers still expose their planned destinations.
+        let rect = match embedded_rect {
+            Some(rect) => self.embedded_client_rect_until(node_id, rect, None),
+            None => self.get_client_bounding_rect(node_id),
+        };
         for (target, offset) in planned {
             self.set_planned_scroll_offset(target, offset);
         }
+        rect.map(|r| kurbo::Rect::new(r.x, r.y, r.x + r.width, r.y + r.height))
     }
 
     // Private projection state while planning nested smooth destinations. The
