@@ -1,5 +1,5 @@
 use blitz_traits::node_id::NodeId;
-use markup5ever::{LocalName, local_name};
+use markup5ever::local_name;
 
 use crate::BaseDocument;
 use blitz_traits::{
@@ -31,7 +31,7 @@ pub struct SubmitterOverrides {
     action: Option<String>,
     method: Option<String>,
     enctype: Option<String>,
-    target: Option<String>,
+    target: Option<crate::DomString>,
 }
 
 impl BaseDocument {
@@ -50,7 +50,14 @@ impl BaseDocument {
     /// Read overrides where the submitter lives now. Resolve its action URL
     /// against its own document, as HTML's reflected formaction does.
     pub fn submitter_overrides(&self, submitter: NodeId) -> SubmitterOverrides {
-        let get = |name| get_submitter_attr(self, submitter, name).map(str::to_owned);
+        let Some(button) = self
+            .get_node(submitter)
+            .and_then(|node| node.element_data())
+            .filter(|button| button.is_submit_button())
+        else {
+            return SubmitterOverrides::default();
+        };
+        let get = |name| button.attr(name).map(str::to_owned);
         SubmitterOverrides {
             action: get(local_name!("formaction")).map(|action| {
                 if action.is_empty() {
@@ -62,7 +69,7 @@ impl BaseDocument {
             }),
             method: get(local_name!("formmethod")),
             enctype: get(local_name!("formenctype")),
-            target: get(local_name!("formtarget")),
+            target: button.attr_dom(local_name!("formtarget")).cloned(),
         }
     }
 
@@ -114,17 +121,18 @@ impl BaseDocument {
             // action. This submission still supersedes an earlier navigation.
             let target = overrides
                 .target
-                .as_deref()
-                .or_else(|| element.attr(local_name!("target")))
+                .as_ref()
+                .or_else(|| element.attr_dom(local_name!("target")))
                 .filter(|target| !target.is_empty())
-                .or_else(|| self.document_base_target(node_id))
-                .unwrap_or_default();
+                .or_else(|| self.document_base_target(node_id));
             let blocked = url::Url::parse("about:blank#blocked").expect("constant blocked URL");
             let options = NavigationOptions::new(blocked, None, self.id());
-            if target.is_empty() || target.eq_ignore_ascii_case("_self") {
-                self.navigation_provider.navigate_to(options);
-            } else {
+            if let Some(target) = target.filter(|name| {
+                !name.is_empty() && !name.as_str_lossy().eq_ignore_ascii_case("_self")
+            }) {
                 self.navigation_provider.navigate_target(target, options);
+            } else {
+                self.navigation_provider.navigate_to(options);
             }
             return;
         };
@@ -197,22 +205,6 @@ impl BaseDocument {
 
         self.navigation_provider.navigate_to(navigation_options)
     }
-}
-
-fn get_submitter_attr(
-    doc: &BaseDocument,
-    submitter_id: NodeId,
-    local_name: impl PartialEq<LocalName>,
-) -> Option<&str> {
-    doc.get_node(submitter_id)
-        .and_then(|node| node.element_data())
-        .and_then(|element_data| {
-            if element_data.is_submit_button() {
-                element_data.attr(local_name)
-            } else {
-                None
-            }
-        })
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct Navigation {
     current: Mutex<Vec<NavigationOptions>>,
-    targeted: Mutex<Vec<(String, NavigationOptions)>>,
+    targeted: Mutex<Vec<(crate::DomString, NavigationOptions)>>,
 }
 impl NavigationProvider for Navigation {
-    fn navigate_target(&self, target: &str, options: NavigationOptions) {
+    fn navigate_target(&self, target: &crate::DomString, options: NavigationOptions) {
         self.targeted.lock().unwrap().push((target.into(), options));
     }
     fn navigate_to(&self, options: NavigationOptions) {
@@ -197,5 +197,33 @@ fn malformed_action_does_not_redirect_the_source_for_another_target() {
             request.document_resource,
             blitz_traits::net::Body::Empty
         ));
+    }
+}
+
+#[test]
+fn form_target_preserves_unpaired_utf16_units() {
+    let navigation = Arc::new(Navigation::default());
+    let mut doc = BaseDocument::new(DocumentConfig {
+        navigation_provider: Some(navigation.clone()),
+        ..Default::default()
+    });
+    let root = doc.root_node().id;
+    let html = element(&mut doc, root, "html", &[]);
+    let base = element(&mut doc, html, "base", &[]);
+    let form = element(&mut doc, html, "form", &[("action", "http://[")]);
+    let button = element(&mut doc, form, "button", &[]);
+    for (node, attribute, unit) in [
+        (base, "target", 0xd800),
+        (form, "target", 0xd801),
+        (button, "formtarget", 0xdc00),
+    ] {
+        doc.mutate().set_attribute(
+            node,
+            QualName::new(None, ns!(), attribute.into()),
+            crate::DomString::from_utf16(vec![unit]),
+        );
+        doc.submit_form(form, button);
+        let targets = navigation.targeted.lock().unwrap();
+        assert_eq!(targets.last().unwrap().0.to_utf16().as_ref(), &[unit]);
     }
 }

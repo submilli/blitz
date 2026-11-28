@@ -37,7 +37,7 @@ struct IframeNavigationProvider {
 }
 
 impl NavigationProvider for IframeNavigationProvider {
-    fn navigate_target(&self, target: &str, options: NavigationOptions) {
+    fn navigate_target(&self, target: &crate::DomString, options: NavigationOptions) {
         self.parent_navigation.navigate_target(target, options);
     }
 
@@ -206,8 +206,8 @@ mod tests {
             fn navigate_to(&self, _: NavigationOptions) {
                 panic!("targeted navigation redirected the parent");
             }
-            fn navigate_target(&self, target: &str, options: NavigationOptions) {
-                *self.0.lock().unwrap() = Some((target.into(), options.source_document));
+            fn navigate_target(&self, target: &crate::DomString, options: NavigationOptions) {
+                *self.0.lock().unwrap() = Some((target.to_string(), options.source_document));
             }
         }
 
@@ -222,7 +222,7 @@ mod tests {
             AbortController::default().signal,
         ));
         child.navigation_provider.navigate_target(
-            "destination",
+            &"destination".into(),
             NavigationOptions::new(Url::parse("about:blank#blocked").unwrap(), None, child.id()),
         );
         assert_eq!(

@@ -3,6 +3,8 @@
 
 pub mod clock;
 pub mod devtools;
+mod dom_string;
+pub use dom_string::DomString;
 pub mod events;
 pub mod navigation;
 pub mod net;

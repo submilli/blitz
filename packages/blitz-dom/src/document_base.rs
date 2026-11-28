@@ -199,10 +199,9 @@ impl BaseDocument {
         self.dirty_base_documents.remove(&document);
     }
 
-    pub(crate) fn document_base_target(&self, node: NodeId) -> Option<&str> {
+    pub(crate) fn document_base_target(&self, node: NodeId) -> Option<&crate::DomString> {
         let base = self.first_base_with(self.node_document(node), "target")?;
-        self.null_attribute(base, "target")
-            .map(|attr| attr.value.as_str_lossy())
+        self.null_attribute(base, "target").map(|attr| &attr.value)
     }
 
     fn first_base_in(&self, root: NodeId) -> Option<NodeId> {
