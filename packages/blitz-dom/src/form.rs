@@ -119,14 +119,13 @@ impl BaseDocument {
                 .filter(|target| !target.is_empty())
                 .or_else(|| self.document_base_target(node_id))
                 .unwrap_or_default();
-            // This provider navigates the current document. A named or external
-            // target needs browsing-context resolution by the embedder.
-            if !target.is_empty() && !target.eq_ignore_ascii_case("_self") {
-                return;
-            }
             let blocked = url::Url::parse("about:blank#blocked").expect("constant blocked URL");
-            self.navigation_provider
-                .navigate_to(NavigationOptions::new(blocked, None, self.id()));
+            let options = NavigationOptions::new(blocked, None, self.id());
+            if target.is_empty() || target.eq_ignore_ascii_case("_self") {
+                self.navigation_provider.navigate_to(options);
+            } else {
+                self.navigation_provider.navigate_target(target, options);
+            }
             return;
         };
 

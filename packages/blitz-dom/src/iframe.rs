@@ -32,10 +32,15 @@ pub(crate) struct IframeLoad {
 struct IframeNavigationProvider {
     node_id: NodeId,
     tx: Sender<DocumentEvent>,
+    parent_navigation: Arc<dyn NavigationProvider>,
     shell_provider: Arc<dyn ShellProvider>,
 }
 
 impl NavigationProvider for IframeNavigationProvider {
+    fn navigate_target(&self, target: &str, options: NavigationOptions) {
+        self.parent_navigation.navigate_target(target, options);
+    }
+
     fn navigate_to(&self, options: NavigationOptions) {
         let _ = self.tx.send(DocumentEvent::NavigateIframe {
             node_id: self.node_id,
@@ -63,6 +68,7 @@ impl BaseDocument {
             navigation_provider: Some(Arc::new(IframeNavigationProvider {
                 node_id,
                 tx: self.tx.clone(),
+                parent_navigation: self.navigation_provider.clone(),
                 shell_provider: self.shell_provider.clone(),
             })),
             shell_provider: Some(self.shell_provider.clone()),
@@ -189,8 +195,41 @@ impl BaseDocument {
 }
 
 #[cfg(test)]
-mod budget_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn child_targeted_navigation_reaches_the_embedder_with_the_child_source() {
+        #[derive(Default)]
+        struct Target(std::sync::Mutex<Option<(String, usize)>>);
+        impl NavigationProvider for Target {
+            fn navigate_to(&self, _: NavigationOptions) {
+                panic!("targeted navigation redirected the parent");
+            }
+            fn navigate_target(&self, target: &str, options: NavigationOptions) {
+                *self.0.lock().unwrap() = Some((target.into(), options.source_document));
+            }
+        }
+
+        let target = Arc::new(Target::default());
+        let doc = BaseDocument::new(DocumentConfig {
+            navigation_provider: Some(target.clone()),
+            ..Default::default()
+        });
+        let child = BaseDocument::new(doc.iframe_document_config(
+            doc.root_node().id,
+            None,
+            AbortController::default().signal,
+        ));
+        child.navigation_provider.navigate_target(
+            "destination",
+            NavigationOptions::new(Url::parse("about:blank#blocked").unwrap(), None, child.id()),
+        );
+        assert_eq!(
+            *target.0.lock().unwrap(),
+            Some(("destination".into(), child.id()))
+        );
+    }
 
     #[test]
     fn iframe_documents_share_their_parents_image_budget() {

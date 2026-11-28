@@ -9,6 +9,10 @@ use crate::net::{Body, Request};
 /// or submitting a form.
 pub trait NavigationProvider: Send + Sync + 'static {
     fn navigate_to(&self, options: NavigationOptions);
+    /// Request navigation of another browsing context. Only an embedder with a
+    /// browsing-context tree can resolve the name and authorize the navigation.
+    fn navigate_target(&self, _target: &str, _options: NavigationOptions) {}
+
     /// Let an embedder own same-document fragment navigation, including URL and
     /// history updates. Return true when handled; false retains native scrolling.
     fn navigate_fragment(&self, _url: Url, _source_document: usize) -> bool {

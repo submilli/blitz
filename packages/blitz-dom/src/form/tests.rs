@@ -3,10 +3,16 @@ use crate::{BaseDocument, DocumentConfig, NodeId, QualName, ns};
 use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use std::sync::{Arc, Mutex};
 #[derive(Default)]
-struct Navigation(Mutex<Vec<NavigationOptions>>);
+struct Navigation {
+    current: Mutex<Vec<NavigationOptions>>,
+    targeted: Mutex<Vec<(String, NavigationOptions)>>,
+}
 impl NavigationProvider for Navigation {
+    fn navigate_target(&self, target: &str, options: NavigationOptions) {
+        self.targeted.lock().unwrap().push((target.into(), options));
+    }
     fn navigate_to(&self, options: NavigationOptions) {
-        self.0.lock().unwrap().push(options);
+        self.current.lock().unwrap().push(options);
     }
 }
 fn element(
@@ -58,7 +64,7 @@ fn a_foreign_submitter_controls_action_method_and_encoding_but_not_entry_members
     );
     let overrides = button_doc.submitter_overrides(button);
     form_doc.submit_form_with_overrides(form, None, &overrides);
-    let seen = navigation.0.lock().unwrap();
+    let seen = navigation.current.lock().unwrap();
     let request = &seen[0];
     assert_eq!(request.url.as_str(), "https://button.test/current");
     assert_eq!(request.method.as_str(), "POST");
@@ -91,7 +97,7 @@ fn empty_submitter_action_uses_its_document_url_instead_of_the_base() {
     let button = element(&mut doc, form, "button", &[("formaction", "")]);
     doc.submit_form(form, button);
     assert_eq!(
-        navigation.0.lock().unwrap()[0].url.as_str(),
+        navigation.current.lock().unwrap()[0].url.as_str(),
         "https://page.test/original?"
     );
 }
@@ -118,7 +124,7 @@ fn malformed_post_action_emits_a_bodyless_blocked_navigation() {
         &[("name", "field"), ("value", "value")],
     );
     doc.submit_form_with_overrides(form, None, &Default::default());
-    let seen = navigation.0.lock().unwrap();
+    let seen = navigation.current.lock().unwrap();
     assert_eq!(seen.len(), 1);
     let request = &seen[0];
     assert_eq!(request.source_document, doc.id());
@@ -146,7 +152,7 @@ fn dialog_method_with_a_malformed_action_does_not_navigate() {
         &[("method", "dialog"), ("action", "http://[")],
     );
     doc.submit_form_with_overrides(form, None, &Default::default());
-    assert!(navigation.0.lock().unwrap().is_empty());
+    assert!(navigation.current.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -164,7 +170,7 @@ fn malformed_action_does_not_redirect_the_source_for_another_target() {
     doc.submit_form_with_overrides(form, None, &Default::default());
     let button = element(&mut doc, form, "button", &[("formtarget", "_SeLf")]);
     doc.submit_form(form, button);
-    assert_eq!(navigation.0.lock().unwrap().len(), 1);
+    assert_eq!(navigation.current.lock().unwrap().len(), 1);
     doc.mutate().set_attribute(
         form,
         QualName::new(None, ns!(), "target".into()),
@@ -179,5 +185,17 @@ fn malformed_action_does_not_redirect_the_source_for_another_target() {
     doc.mutate()
         .set_attribute(button, QualName::new(None, ns!(), "formtarget".into()), "");
     doc.submit_form(form, button);
-    assert_eq!(navigation.0.lock().unwrap().len(), 1);
+    assert_eq!(navigation.current.lock().unwrap().len(), 1);
+    let targeted = navigation.targeted.lock().unwrap();
+    assert_eq!(targeted.len(), 4);
+    for (name, request) in targeted.iter() {
+        assert_eq!(name, "existing");
+        assert_eq!(request.source_document, doc.id());
+        assert_eq!(request.url.as_str(), "about:blank#blocked");
+        assert_eq!(request.method.as_str(), "GET");
+        assert!(matches!(
+            request.document_resource,
+            blitz_traits::net::Body::Empty
+        ));
+    }
 }
