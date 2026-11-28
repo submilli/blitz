@@ -99,6 +99,26 @@ impl DispatchHost for ScriptClick {
     fn bubbles(&self) -> bool {
         true
     }
+    fn handles_hyperlink_activation(&self) -> bool {
+        true
+    }
+
+    fn activate_hyperlink(&mut self, node: NodeId) -> bool {
+        if node == self.target
+            && let Some(moved) = self.moved.get()
+        {
+            let owner = self.elsewhere.borrow();
+            let activated = matches!(
+                owner.activate_hyperlink(moved),
+                crate::HyperlinkActivation::Navigation
+            );
+            if activated {
+                self.activated_here.push(moved);
+            }
+            return activated;
+        }
+        false
+    }
     fn handles_click_activation(&self) -> bool {
         true
     }
@@ -137,8 +157,45 @@ impl DispatchHost for ScriptClick {
             _ => Placement::Here(node),
         }
     }
-    fn activate_elsewhere(&mut self, activation: ClickActivation) {
+    fn activate_elsewhere(&mut self, activation: ClickActivation) -> bool {
         self.handed_off = Some(activation);
+        true
+    }
+}
+
+#[test]
+fn a_bubbling_script_click_follows_the_anchor_moved_by_its_listener() {
+    for cancel in [false, true] {
+        let mut host = ScriptClick::new(cancel, false);
+        let (anchor, span) = {
+            let mut document = host.document.borrow_mut();
+            let root = document.root_node_id;
+            let mut tree = document.mutate();
+            let anchor = tree.create_element(QualName::new(None, ns!(html), "a".into()), vec![]);
+            let span = tree.create_element(QualName::new(None, ns!(html), "span".into()), vec![]);
+            tree.set_attribute(
+                anchor,
+                QualName::new(None, ns!(), "href".into()),
+                "https://a.test/next",
+            );
+            tree.append_children(root, &[anchor]);
+            tree.append_children(anchor, &[span]);
+            drop(tree);
+            document.event_listeners.add(
+                EventTargetId::Node(span),
+                "click",
+                1,
+                ListenerOptions::default(),
+            );
+            (anchor, span)
+        };
+        host.target = anchor;
+        assert_eq!(dispatch(&mut host, EventTargetId::Node(span)), !cancel);
+        let moved = host.moved.get().unwrap();
+        assert_eq!(
+            host.activated_here,
+            if cancel { Vec::new() } else { vec![moved] }
+        );
     }
 }
 

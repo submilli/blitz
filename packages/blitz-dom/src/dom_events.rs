@@ -241,6 +241,15 @@ pub trait DispatchHost {
             .event_listeners
             .remove_entry(target, listener);
     }
+    /// Whether synthetic dispatch may follow hyperlinks through this embedder.
+    fn handles_hyperlink_activation(&self) -> bool {
+        false
+    }
+    /// Try the hyperlink default at this original path node's current placement.
+    /// Hosts supporting hyperlink dispatch capture its source before returning.
+    fn activate_hyperlink(&mut self, _node: NodeId) -> bool {
+        false
+    }
     /// Keep track of `node`, which a click's activation uses after the
     /// listeners although it is not on the path (the radio that was checked
     /// before), so [`Self::placement`] can find it after a move.
@@ -254,8 +263,11 @@ pub trait DispatchHost {
     /// Run a click's activation in the document a listener moved its node
     /// into: [relocate](crate::ClickActivation::relocate) it there,
     /// [run](crate::ClickActivation::run) it, and complete what it did as
-    /// [`Self::checkable_activated`] and [`Self::form_activated`] would.
-    fn activate_elsewhere(&mut self, _activation: crate::ClickActivation) {}
+    /// [`Self::checkable_activated`] and [`Self::form_activated`] would. Return true
+    /// when this consumed the default so no outer hyperlink should run.
+    fn activate_elsewhere(&mut self, _activation: crate::ClickActivation) -> bool {
+        false
+    }
 }
 
 impl BaseDocument {
@@ -455,6 +467,7 @@ pub fn dispatch(host: &mut dyn DispatchHost, target: EventTargetId) -> bool {
     } else {
         None
     };
+    let (links, before_form) = hyperlink_candidates(host, &path, form_target);
     let activation = if host.handles_click_activation() {
         let mut doc = host.document_mut();
         let activation_target = path
@@ -523,6 +536,11 @@ pub fn dispatch(host: &mut dyn DispatchHost, target: EventTargetId) -> bool {
     host.set_phase(EventPhase::None, None);
     host.clear_propagation_flags();
     host.dispatch_finished();
+    let checkable = activation.is_some();
+    let (inner, outer) = links.split_at(before_form);
+    if !checkable && !host.canceled() && inner.iter().any(|&id| host.activate_hyperlink(id)) {
+        return true;
+    }
     let form_target = form_target.map(|id| (id, host.document().lease_node(id)));
     let activation = crate::ClickActivation::new(
         activation,
@@ -530,12 +548,59 @@ pub fn dispatch(host: &mut dyn DispatchHost, target: EventTargetId) -> bool {
         host.canceled(),
         host.activation_coordinates(),
     );
+    let handled = finish_click(host, activation);
+    if !checkable && !handled && !host.canceled() {
+        for &id in outer {
+            if host.activate_hyperlink(id) {
+                break;
+            }
+        }
+    }
+    !host.canceled()
+}
+
+// Element names survive adoption. Snapshot path order and candidate identities,
+// then read href and owner after listeners have run.
+fn hyperlink_candidates(
+    host: &dyn DispatchHost,
+    path: &[PathEntry],
+    form_target: Option<NodeId>,
+) -> (Vec<NodeId>, usize) {
+    let mut links = Vec::new();
+    if !host.handles_click_activation() || !host.handles_hyperlink_activation() {
+        return (links, 0);
+    }
+    let doc = host.document();
+    let mut before_form = None;
+    for entry in path
+        .iter()
+        .take(if host.bubbles() { path.len() } else { 1 })
+    {
+        let EventTargetId::Node(id) = entry.current else {
+            continue;
+        };
+        if Some(id) == form_target {
+            before_form = Some(links.len());
+        } else if doc
+            .get_node(id)
+            .and_then(|node| node.element_data())
+            .is_some_and(|el| {
+                el.name.ns == crate::ns!(html) && matches!(&*el.name.local, "a" | "area")
+            })
+        {
+            links.push(id);
+        }
+    }
+    let before_form = before_form.unwrap_or(links.len());
+    (links, before_form)
+}
+
+fn finish_click(host: &mut dyn DispatchHost, activation: crate::ClickActivation) -> bool {
     if activation
         .node()
-        .is_some_and(|node| host.placement(node) == crate::Placement::Elsewhere)
+        .is_some_and(|id| host.placement(id) == crate::Placement::Elsewhere)
     {
-        host.activate_elsewhere(activation);
-        return !host.canceled();
+        return host.activate_elsewhere(activation);
     }
     let activation = {
         let doc = host.document();
@@ -547,8 +612,9 @@ pub fn dispatch(host: &mut dyn DispatchHost, target: EventTargetId) -> bool {
     }
     if let Some(action) = activated.form {
         host.form_activated(action);
+        return true;
     }
-    !host.canceled()
+    activated.checkable.is_some()
 }
 
 fn listener_event_type(host: &dyn DispatchHost, target: EventTargetId) -> String {

@@ -129,7 +129,7 @@ pub mod form_selection;
 mod parser_forms;
 pub use checkable_activation::CheckableActivation;
 mod click_activation;
-pub use click_activation::{Activated, ClickActivation};
+pub use click_activation::{Activated, ClickActivation, HyperlinkActivation};
 mod placement;
 pub use placement::Placement;
 mod disabled;

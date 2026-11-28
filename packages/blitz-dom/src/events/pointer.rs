@@ -3,12 +3,9 @@ use std::collections::VecDeque;
 
 use std::time::Duration;
 
-use blitz_traits::{
-    events::{
-        BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, DomEvent,
-        DomEventData, MouseEventButton, MouseEventButtons,
-    },
-    navigation::NavigationOptions,
+use blitz_traits::events::{
+    BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, DomEvent, DomEventData,
+    MouseEventButton, MouseEventButtons,
 };
 use keyboard_types::Modifiers;
 use markup5ever::local_name;
@@ -722,46 +719,20 @@ pub(crate) fn handle_click(
                         break 'matched true;
                     }
                 }
-                local_name!("a") => {
-                    if let Some(href) = el.attr(local_name!("href")).map(str::to_string) {
-                        let policy = if el.name.ns != markup5ever::ns!(html) {
-                            ""
-                        } else if el
-                            .attr_dom(local_name!("rel"))
-                            .is_some_and(|rel| rel.contains_ascii_token("noreferrer"))
+                local_name!("a") => match doc.activate_hyperlink(node_id) {
+                    crate::HyperlinkActivation::Unhandled => {}
+                    crate::HyperlinkActivation::Fragment(url) => {
+                        if !doc
+                            .navigation_provider
+                            .navigate_fragment(url.clone(), doc.id())
                         {
-                            "no-referrer"
-                        } else {
-                            el.referrer_policy()
-                        };
-                        if let Some(url) = doc.resolve_url(node_id, &href) {
-                            // If the link only differs from the current document URL by its
-                            // fragment (this includes links whose href is just `#fragment`),
-                            // perform in-page fragment navigation (scrolling) instead of a
-                            // full navigation.
-                            if url.fragment().is_some() && doc.url.is_same_document(&url) {
-                                if !doc
-                                    .navigation_provider
-                                    .navigate_fragment(url.clone(), doc.id())
-                                {
-                                    doc.scroll_to_fragment(url.fragment().unwrap_or_default());
-                                }
-                            } else {
-                                doc.navigation_provider.navigate_link(
-                                    NavigationOptions::new(url, None, doc.id()),
-                                    policy,
-                                );
-                            }
-                        } else {
-                            #[cfg(feature = "tracing")]
-                            tracing::warn!("{href} is not parseable as a url. : {:?}", *doc.url);
+                            doc.scroll_to_fragment(url.fragment().unwrap_or_default());
                         }
                         break 'matched true;
-                    } else {
-                        #[cfg(feature = "tracing")]
-                        tracing::info!("Clicked link without href: {:?}", el.attrs());
                     }
-                }
+                    crate::HyperlinkActivation::InvalidUrl
+                    | crate::HyperlinkActivation::Navigation => break 'matched true,
+                },
                 local_name!("input") | local_name!("button") if el.is_submit_button() => {
                     form_action = doc.activate_form_control(
                         node_id,

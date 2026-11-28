@@ -90,3 +90,52 @@ impl ClickActivation {
         }
     }
 }
+
+/// A hyperlink default evaluated after listeners in the node's current document.
+pub enum HyperlinkActivation {
+    Unhandled,
+    InvalidUrl,
+    Fragment(url::Url),
+    Navigation,
+}
+
+impl BaseDocument {
+    /// Follow the anchor's current href and policy after click listeners have run.
+    /// Return fragments to the caller so its history owner can commit them.
+    pub fn activate_hyperlink(&self, id: NodeId) -> HyperlinkActivation {
+        use markup5ever::local_name;
+        let Some(element) = self.get_node(id).and_then(|node| node.element_data()) else {
+            return HyperlinkActivation::Unhandled;
+        };
+        if !matches!(&*element.name.local, "a" | "area") {
+            return HyperlinkActivation::Unhandled;
+        }
+        if element.name.local == local_name!("area") && !self.is_connected(id) {
+            return HyperlinkActivation::Unhandled;
+        }
+        let Some(href) = element.attr(local_name!("href")) else {
+            return HyperlinkActivation::Unhandled;
+        };
+        let Some(url) = self.resolve_url(id, href) else {
+            return HyperlinkActivation::InvalidUrl;
+        };
+        if url.fragment().is_some() && self.url.is_same_document(&url) {
+            return HyperlinkActivation::Fragment(url);
+        }
+        let policy = if element.name.ns != markup5ever::ns!(html) {
+            ""
+        } else if element
+            .attr_dom(local_name!("rel"))
+            .is_some_and(|rel| rel.contains_ascii_token("noreferrer"))
+        {
+            "no-referrer"
+        } else {
+            element.referrer_policy()
+        };
+        self.navigation_provider.navigate_link(
+            blitz_traits::navigation::NavigationOptions::new(url, None, self.id()),
+            policy,
+        );
+        HyperlinkActivation::Navigation
+    }
+}
