@@ -719,7 +719,7 @@ pub(crate) fn handle_click(
                         break 'matched true;
                     }
                 }
-                local_name!("a") => match doc.activate_hyperlink(node_id) {
+                local_name!("a") | local_name!("area") => match doc.activate_hyperlink(node_id) {
                     crate::HyperlinkActivation::Unhandled => {}
                     crate::HyperlinkActivation::Fragment(url) => {
                         if !doc

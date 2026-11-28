@@ -150,6 +150,42 @@ fn fragment_navigation_reaches_embedder_and_honors_click_cancellation() {
 }
 
 #[test]
+fn ordinary_area_click_follows_only_in_the_active_document() {
+    let (mut doc, target) = document("area");
+    let navigation = Arc::new(Navigation(AtomicUsize::new(0)));
+    doc.set_navigation_provider(navigation.clone());
+    doc.mutate().set_attribute(
+        target,
+        QualName::new(None, ns!(), "href".into()),
+        "https://a.test/#target",
+    );
+    let click = doc.nodes[target].synthetic_click_event(keyboard_types::Modifiers::empty());
+    EventDriver::new(&mut doc, Recorder(Log::default()))
+        .handle_dom_event(DomEvent::new(target, click.clone()));
+    assert_eq!(navigation.0.load(Ordering::Relaxed), 1);
+    let parent = doc.nodes[target].parent.unwrap();
+    let foreign = doc.mutate().create_element(
+        QualName::new(None, "urn:test".into(), "area".into()),
+        vec![],
+    );
+    doc.mutate().append_children(parent, &[foreign]);
+    doc.mutate().set_attribute(
+        foreign,
+        QualName::new(None, ns!(), "href".into()),
+        "#target",
+    );
+    let span = element(&mut doc, foreign, "span");
+    EventDriver::new(&mut doc, Recorder(Log::default()))
+        .handle_dom_event(DomEvent::new(span, click.clone()));
+    assert_eq!(navigation.0.load(Ordering::Relaxed), 1);
+    let inert = doc.mutate().create_document_node();
+    doc.mutate().append_children(inert, &[target]);
+    EventDriver::new(&mut doc, Recorder(Log::default()))
+        .handle_dom_event(DomEvent::new(target, click));
+    assert_eq!(navigation.0.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn hyperlink_activation_passes_the_canonical_policy_to_the_embedder() {
     #[derive(Default)]
     struct Links(std::sync::Mutex<Vec<String>>);

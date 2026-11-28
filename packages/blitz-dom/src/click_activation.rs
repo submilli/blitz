@@ -107,10 +107,14 @@ impl BaseDocument {
         let Some(element) = self.get_node(id).and_then(|node| node.element_data()) else {
             return HyperlinkActivation::Unhandled;
         };
-        if !matches!(&*element.name.local, "a" | "area") {
+        if self.node_document(id) != self.root_node().id
+            || !matches!(&*element.name.local, "a" | "area")
+        {
             return HyperlinkActivation::Unhandled;
         }
-        if element.name.local == local_name!("area") && !self.is_connected(id) {
+        if element.name.local == local_name!("area")
+            && (element.name.ns != markup5ever::ns!(html) || !self.is_connected(id))
+        {
             return HyperlinkActivation::Unhandled;
         }
         let Some(href) = element.attr(local_name!("href")) else {
