@@ -165,17 +165,22 @@ impl DispatchHost for ScriptClick {
 
 #[test]
 fn a_bubbling_script_click_follows_the_anchor_moved_by_its_listener() {
-    for cancel in [false, true] {
+    for (namespace, href_namespace, cancel) in [
+        (ns!(html), ns!(), false),
+        (ns!(html), ns!(), true),
+        (ns!(svg), ns!(xlink), false),
+        (ns!(svg), ns!(), true),
+    ] {
         let mut host = ScriptClick::new(cancel, false);
         let (anchor, span) = {
             let mut document = host.document.borrow_mut();
             let root = document.root_node_id;
             let mut tree = document.mutate();
-            let anchor = tree.create_element(QualName::new(None, ns!(html), "a".into()), vec![]);
+            let anchor = tree.create_element(QualName::new(None, namespace, "a".into()), vec![]);
             let span = tree.create_element(QualName::new(None, ns!(html), "span".into()), vec![]);
             tree.set_attribute(
                 anchor,
-                QualName::new(None, ns!(), "href".into()),
+                QualName::new(None, href_namespace, "href".into()),
                 "https://a.test/next",
             );
             tree.append_children(root, &[anchor]);

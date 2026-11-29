@@ -636,6 +636,25 @@ impl ElementData {
             .map(|attr| &attr.value)
     }
 
+    /// Element names with a hyperlink activation default.
+    pub(crate) fn is_hyperlink_element(&self) -> bool {
+        (self.name.ns == markup5ever::ns!(html) && matches!(self.name.local.as_ref(), "a" | "area"))
+            || (self.name.ns == markup5ever::ns!(svg) && self.name.local == local_name!("a"))
+    }
+
+    /// SVG 2 href takes precedence over the legacy XLink attribute.
+    pub(crate) fn svg_href(&self) -> Option<&str> {
+        self.attr(markup5ever::local_name!("href")).or_else(|| {
+            self.attrs
+                .iter()
+                .find(|attr| {
+                    attr.name.ns == markup5ever::ns!(xlink)
+                        && attr.name.local == markup5ever::local_name!("href")
+                })
+                .map(|attr| attr.value.as_str_lossy())
+        })
+    }
+
     pub fn attr_parsed<T: FromStr>(&self, name: impl PartialEq<LocalName>) -> Option<T> {
         self.attr(name)?.parse::<T>().ok()
     }

@@ -584,9 +584,7 @@ fn hyperlink_candidates(
         } else if doc
             .get_node(id)
             .and_then(|node| node.element_data())
-            .is_some_and(|el| {
-                el.name.ns == crate::ns!(html) && matches!(&*el.name.local, "a" | "area")
-            })
+            .is_some_and(|el| el.is_hyperlink_element())
         {
             links.push(id);
         }

@@ -53,14 +53,7 @@ pub(super) fn href(element: &ElementData) -> Option<&str> {
 
 /// An `<image>`'s `href`, as long as it is: the markup bound limits it.
 pub(super) fn image_href(element: &ElementData) -> Option<&str> {
-    let named = |ns: &markup5ever::Namespace| {
-        element
-            .attrs()
-            .iter()
-            .find(|attr| attr.name.ns == *ns && attr.name.local.as_ref() == "href")
-    };
-    let attr = named(&markup5ever::ns!()).or_else(|| named(&markup5ever::ns!(xlink)))?;
-    Some(attr.value.as_str_lossy())
+    element.svg_href()
 }
 
 /// A `url(#id)` presentation attribute of an element without styles: the ID

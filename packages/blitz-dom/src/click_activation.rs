@@ -107,17 +107,18 @@ impl BaseDocument {
         let Some(element) = self.get_node(id).and_then(|node| node.element_data()) else {
             return HyperlinkActivation::Unhandled;
         };
-        if self.node_document(id) != self.root_node().id
-            || !matches!(&*element.name.local, "a" | "area")
-        {
+        if self.node_document(id) != self.root_node().id || !element.is_hyperlink_element() {
             return HyperlinkActivation::Unhandled;
         }
-        if element.name.local == local_name!("area")
-            && (element.name.ns != markup5ever::ns!(html) || !self.is_connected(id))
-        {
+        if element.name.local == local_name!("area") && !self.is_connected(id) {
             return HyperlinkActivation::Unhandled;
         }
-        let Some(href) = element.attr(local_name!("href")) else {
+        let href = if element.name.ns == markup5ever::ns!(svg) {
+            element.svg_href()
+        } else {
+            element.attr(local_name!("href"))
+        };
+        let Some(href) = href else {
             return HyperlinkActivation::Unhandled;
         };
         let Some(url) = self.resolve_url(id, href) else {
@@ -126,9 +127,7 @@ impl BaseDocument {
         if url.fragment().is_some() && self.url.is_same_document(&url) {
             return HyperlinkActivation::Fragment(url);
         }
-        let policy = if element.name.ns != markup5ever::ns!(html) {
-            ""
-        } else if element
+        let policy = if element
             .attr_dom(local_name!("rel"))
             .is_some_and(|rel| rel.contains_ascii_token("noreferrer"))
         {

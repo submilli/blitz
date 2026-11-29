@@ -228,7 +228,7 @@ fn hyperlink_activation_passes_the_canonical_policy_to_the_embedder() {
     let click = doc.nodes[foreign].synthetic_click_event(keyboard_types::Modifiers::empty());
     EventDriver::new(&mut doc, Recorder(Log::default()))
         .handle_dom_event(DomEvent::new(foreign, click));
-    assert_eq!(*links.0.lock().unwrap(), ["", "origin", "no-referrer", ""]);
+    assert_eq!(*links.0.lock().unwrap(), ["", "origin", "no-referrer"]);
 }
 
 #[test]
