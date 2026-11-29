@@ -20,6 +20,23 @@ pub(super) fn document() -> (BaseDocument, NodeId) {
 }
 
 #[test]
+fn inline_frame_exposes_its_own_client_box() {
+    let (mut doc, body) = document();
+    doc.embedder_loads_iframes = true;
+    let host = element(
+        &mut doc,
+        body,
+        "iframe",
+        "width:100px;height:75px;border:2px solid",
+    );
+    doc.resolve(0.0);
+    let metrics = doc.element_box_metrics(host);
+    assert_eq!((metrics.client_left, metrics.client_top), (2.0, 2.0));
+    assert_eq!((metrics.client_width, metrics.client_height), (100.0, 75.0));
+    assert!(doc.inline_fragment_rects(host).is_none());
+}
+
+#[test]
 fn initial_containing_block_retains_absolute_overflow_and_viewport_fixed_position() {
     let (mut doc, body) = document();
     let mut viewport = doc.viewport().clone();
