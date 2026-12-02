@@ -1580,6 +1580,8 @@ impl<'doc> DocumentMutator<'doc> {
                 #[cfg(feature = "svg")]
                 doc.queue_fe_image_update(node_id);
 
+                doc.frame_content_sizes.remove(&node_id);
+
                 // Clear any interaction state that references this node, running
                 // the usual teardown steps (unhover/unactive the surviving
                 // ancestor chain, IME disable on blur of a focused input).

@@ -24,6 +24,20 @@ fn synchronous_style_flush_updates_loaded_rules_without_delivering_pending_sheet
     assert_eq!(doc.resolved_style_value(target, "width"), "10px");
 
     let link = element(&mut doc, head, "link");
+    queue_pending_sheet(&mut doc, link);
+    doc.mutate().set_text_content(style, "div{width:20px}");
+
+    doc.flush_style_and_layout(0.0);
+    assert_eq!(doc.resolved_style_value(target, "width"), "20px");
+    assert!(doc.has_pending_critical_resources());
+    assert!(doc.retain_stylesheet(link).is_none());
+
+    doc.resolve(0.0);
+    assert!(!doc.has_pending_critical_resources());
+    assert_eq!(doc.resolved_style_value(target, "width"), "30px");
+}
+
+fn queue_pending_sheet(doc: &mut BaseDocument, link: NodeId) {
     let url = url::Url::parse("https://example.test/pending.css").unwrap();
     let handler = ResourceHandler::new(
         doc.tx.clone(),
@@ -39,16 +53,89 @@ fn synchronous_style_flush_updates_loaded_rules_without_delivering_pending_sheet
     );
     doc.pending_critical_resources.insert(handler.request_id());
     Box::new(handler).bytes(url.to_string(), Bytes::from_static(b"div{width:30px}"));
-    doc.mutate().set_text_content(style, "div{width:20px}");
+}
 
+#[test]
+fn measuring_an_iframe_preserves_attached_document_completions() {
+    let mut parent = BaseDocument::new(DocumentConfig::default());
+    parent.embedder_loads_iframes = true;
+    let root = parent.root_node().id;
+    let html = element(&mut parent, root, "html");
+    let frame = element(&mut parent, html, "iframe");
+    let sibling = element(&mut parent, html, "iframe");
+
+    let mut child = BaseDocument::new(DocumentConfig::default());
+    let root = child.root_node().id;
+    let html = element(&mut child, root, "html");
+    let link = element(&mut child, html, "link");
+    queue_pending_sheet(&mut child, link);
+    parent.set_sub_document(sibling, Box::new(child));
+
+    assert_eq!(
+        parent
+            .measure_frame_viewport(frame, 0.0)
+            .unwrap()
+            .window_size,
+        (300, 150)
+    );
+    assert!(
+        parent
+            .subdoc(sibling)
+            .unwrap()
+            .inner()
+            .has_pending_critical_resources()
+    );
+    parent.flush_style_and_layout(0.0);
+    assert!(
+        parent
+            .subdoc(sibling)
+            .unwrap()
+            .inner()
+            .has_pending_critical_resources()
+    );
+    parent.resolve(0.0);
+    assert!(
+        !parent
+            .subdoc(sibling)
+            .unwrap()
+            .inner()
+            .has_pending_critical_resources()
+    );
+}
+
+#[test]
+fn hidden_frame_keeps_its_viewport_until_disconnection() {
+    let mut doc = BaseDocument::new(DocumentConfig::default());
+    doc.embedder_loads_iframes = true;
+    let root = doc.root_node().id;
+    let html = element(&mut doc, root, "html");
+    let frame = element(&mut doc, html, "iframe");
+    let style = QualName::new(None, ns!(), "style".into());
+    doc.mutate()
+        .set_attribute(frame, style.clone(), "width:180px");
     doc.flush_style_and_layout(0.0);
-    assert_eq!(doc.resolved_style_value(target, "width"), "20px");
-    assert!(doc.has_pending_critical_resources());
-    assert!(doc.retain_stylesheet(link).is_none());
-
-    doc.resolve(0.0);
-    assert!(!doc.has_pending_critical_resources());
-    assert_eq!(doc.resolved_style_value(target, "width"), "30px");
+    doc.mutate()
+        .set_attribute(frame, style.clone(), "display:none");
+    assert_eq!(
+        doc.measure_frame_viewport(frame, 0.0).unwrap().window_size,
+        (180, 150)
+    );
+    let hidden = element(&mut doc, html, "div");
+    doc.mutate()
+        .set_attribute(hidden, style.clone(), "display:none");
+    doc.mutate().set_attribute(frame, style, "width:180px");
+    assert_eq!(
+        doc.measure_frame_viewport(frame, 0.0).unwrap().window_size,
+        (180, 150)
+    );
+    doc.mutate().remove_node(frame);
+    doc.mutate().append_children(hidden, &[frame]);
+    assert_eq!(
+        doc.measure_frame_viewport(frame, 0.0).unwrap().window_size,
+        (0, 0)
+    );
+    let text = doc.mutate().create_text_node("not an embedding element");
+    assert!(doc.measure_frame_viewport(text, 0.0).is_none());
 }
 
 #[test]

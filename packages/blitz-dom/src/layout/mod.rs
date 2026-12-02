@@ -762,7 +762,18 @@ impl RoundTree for BaseDocument {
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
+        let node = self.node_from_id_mut(node_id);
+        *node.final_layout_mut() = *layout;
+        if node
+            .element_data()
+            .is_some_and(|el| el.name.local == local_name!("iframe"))
+            && node.taffy_display() != Display::None
+        {
+            self.frame_content_sizes.insert(
+                dom_node_id(node_id),
+                (layout.content_box_width(), layout.content_box_height()),
+            );
+        }
     }
 
     fn is_out_of_flow(&self, node_id: NodeId) -> bool {

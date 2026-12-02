@@ -327,6 +327,9 @@ pub struct BaseDocument {
     pub(crate) parser_forms: crate::parser_forms::ParserForms,
     /// Nodes that contain sub documents
     pub(crate) sub_document_nodes: HashSet<NodeId>,
+    /// Last rendered CSS content box of each connected iframe. Hiding the
+    /// element retains its viewport until a new box is rendered.
+    pub(crate) frame_content_sizes: HashMap<NodeId, (f32, f32)>,
     /// Load state (abort controller and in-flight request id) for each
     /// `<iframe>` element whose sub-document is loaded automatically
     pub(crate) iframe_loads: HashMap<NodeId, crate::iframe::IframeLoad>,
@@ -570,6 +573,7 @@ impl BaseDocument {
             subdoc_is_animating: false,
             has_canvas: false,
             sub_document_nodes: HashSet::new(),
+            frame_content_sizes: HashMap::new(),
             iframe_loads: HashMap::new(),
 
             #[cfg(feature = "custom-widget")]

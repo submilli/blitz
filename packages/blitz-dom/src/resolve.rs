@@ -1,6 +1,6 @@
 //! Resolve style and layout
 
-use blitz_traits::node_id::NodeId;
+use blitz_traits::{node_id::NodeId, shell::Viewport};
 use std::cell::RefCell;
 
 use debug_timer::debug_timer;
@@ -43,12 +43,43 @@ impl BaseDocument {
         if self.has_pending_critical_resources() {
             return;
         }
-        self.flush_style_and_layout(current_time_for_animations);
+        self.layout_document_tree(current_time_for_animations, true);
     }
 
     /// Synchronous geometry reads flush rendering without delivering queued
     /// resource completions in the middle of the caller's script.
     pub fn flush_style_and_layout(&mut self, current_time_for_animations: f64) {
+        self.layout_document_tree(current_time_for_animations, false);
+    }
+
+    /// Measure an embedding element before attaching a child document. Only
+    /// its owner participates in layout, so sibling documents keep queued
+    /// resource completions until their next rendering opportunity.
+    pub fn measure_frame_viewport(&mut self, node: NodeId, time: f64) -> Option<Viewport> {
+        self.get_node(node)?.element_data()?;
+        self.layout_this_document(time);
+        self.frame_viewport(node)
+    }
+
+    fn frame_viewport(&self, node: NodeId) -> Option<Viewport> {
+        let host = self.get_node(node)?;
+        let element = host.element_data()?;
+        let (width, height) = if element.name.local == markup5ever::local_name!("iframe") {
+            self.frame_content_sizes
+                .get(&node)
+                .copied()
+                .unwrap_or_default()
+        } else {
+            let layout = host.final_layout();
+            (layout.content_box_width(), layout.content_box_height())
+        };
+        let mut viewport = self.get_viewport();
+        let scale = viewport.scale();
+        viewport.window_size = ((width * scale) as u32, (height * scale) as u32);
+        Some(viewport)
+    }
+
+    fn layout_this_document(&mut self, current_time_for_animations: f64) -> bool {
         // Geometry/style reads commonly pass zero. They must not rewind an
         // animation timeline already advanced by the embedder's rendering clock.
         self.advance_animation_time(current_time_for_animations);
@@ -59,7 +90,7 @@ impl BaseDocument {
         {
             #[cfg(feature = "tracing")]
             tracing::warn!("No DOM - not resolving");
-            return;
+            return false;
         }
 
         // Shadow hosts style and lay out their shadow trees (the flat tree),
@@ -148,36 +179,37 @@ impl BaseDocument {
         // if the hovered node actually changes.
         self.refresh_hover();
 
+        timer.print_times(&format!("Document layout({}): ", self.id()));
+        true
+    }
+
+    fn layout_document_tree(&mut self, time: f64, deliver_resources: bool) {
+        debug_timer!(timer, feature = "log-phase-times");
+        if !self.layout_this_document(time) {
+            return;
+        }
+        let time = self.animation_time;
+        timer.record_time("owner");
         let mut subdoc_is_animating = false;
         for &node_id in &self.sub_document_nodes {
+            let Some(viewport) = self.frame_viewport(node_id) else {
+                continue;
+            };
             let box_depth_base = self.box_depth_base + box_depth(&self.nodes, node_id) + 1;
             let node = &mut self.nodes[node_id];
-            let layout = node.final_layout();
-            let size = (layout.content_box_width(), layout.content_box_height());
             if let Some(mut sub_doc) = node.subdoc_mut().map(|doc| doc.inner_mut()) {
-                // Set viewport
-                // viewport_mut handles change detection. So we just unconditionally set the values;
-                let mut sub_viewport = sub_doc.viewport_mut();
-                sub_viewport.hidpi_scale = self.viewport.hidpi_scale;
-                sub_viewport.zoom = self.viewport.zoom;
-                sub_viewport.color_scheme = self.viewport.color_scheme;
-
-                let viewport_scale = self.viewport.scale();
-                sub_viewport.window_size = (
-                    (size.0 * viewport_scale) as u32,
-                    (size.1 * viewport_scale) as u32,
-                );
-                drop(sub_viewport);
-
+                sub_doc.set_viewport(viewport);
                 sub_doc.box_depth_base = box_depth_base;
-                sub_doc.resolve(current_time_for_animations);
-
+                if deliver_resources {
+                    sub_doc.resolve(time);
+                } else {
+                    sub_doc.flush_style_and_layout(time);
+                }
                 subdoc_is_animating |= sub_doc.is_animating();
             }
         }
         self.subdoc_is_animating = subdoc_is_animating;
         timer.record_time("subdocs");
-
         timer.print_times(&format!("Resolve({}): ", self.id()));
     }
 
