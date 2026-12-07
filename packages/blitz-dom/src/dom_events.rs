@@ -424,139 +424,16 @@ fn prepare_entry(
     host.set_phase(phase, Some(entry.current));
 }
 
-/// Dispatch from a snapshot. Reparenting inside a listener cannot reveal a closed root.
+mod dispatch;
+pub use dispatch::Dispatch;
+
+/// Dispatch all listeners synchronously through the host.
 pub fn dispatch(host: &mut dyn DispatchHost, target: EventTargetId) -> bool {
-    let related = host.related_target();
-    let (path, closed_parents, outside, outside_related) = {
-        let doc = host.document();
-        let path: Vec<PathEntry> = doc
-            .composed_event_path(target, host.composed())
-            .into_iter()
-            .map(|current| PathEntry {
-                current,
-                target: doc.retarget(target, current),
-                related: related.map(|r| doc.retarget(r, current)),
-                closed_root: doc.closest_closed_root(current),
-            })
-            .filter(|entry| entry.related != Some(entry.target))
-            .collect();
-        let parents = closed_ancestors(&doc, &path);
-        (
-            path,
-            parents,
-            doc.retarget(target, EventTargetId::Window),
-            related.map(|r| doc.retarget(r, EventTargetId::Window)),
-        )
-    };
-    let form_target = if host.handles_click_activation() {
-        let doc = host.document();
-        path.iter()
-            .take(if host.bubbles() { path.len() } else { 1 })
-            .filter_map(|entry| match entry.current {
-                EventTargetId::Node(id) => Some(id),
-                _ => None,
-            })
-            .find(|&id| {
-                doc.get_node(id)
-                    .and_then(|n| n.element_data())
-                    .is_some_and(|e| {
-                        e.name.ns == crate::ns!(html)
-                            && matches!(&*e.name.local, "input" | "button")
-                    })
-            })
-    } else {
-        None
-    };
-    let (links, before_form) = hyperlink_candidates(host, &path, form_target);
-    let activation = if host.handles_click_activation() {
-        let mut doc = host.document_mut();
-        let activation_target = path
-            .iter()
-            .take(if host.bubbles() { path.len() } else { 1 })
-            .filter_map(|entry| match entry.current {
-                EventTargetId::Node(id) => Some(id),
-                _ => None,
-            })
-            .find(|&id| doc.is_checkable_input(id));
-        activation_target.and_then(|id| doc.begin_checkable_activation(id))
-    } else {
-        None
-    };
-    if let Some(previous) = activation
-        .as_ref()
-        .and_then(crate::CheckableActivation::previous)
-    {
-        host.follow(previous);
+    let mut dispatch = Dispatch::begin(host, target);
+    while let Some(listener) = dispatch.next_listener(host) {
+        host.invoke(&listener);
     }
-    host.set_target(Some(target));
-    for entry in path.iter().skip(1).rev() {
-        if host.propagation_stopped() {
-            break;
-        }
-        let phase = if entry.target == entry.current {
-            EventPhase::AtTarget
-        } else {
-            EventPhase::Capturing
-        };
-        if has_listeners(host, entry.current, true) {
-            prepare_entry(host, &path, entry, phase, &closed_parents);
-            invoke_listeners(host, entry.current, Some(true));
-        }
-    }
-    if !host.propagation_stopped()
-        && let Some(entry) = path.first()
-    {
-        prepare_entry(host, &path, entry, EventPhase::AtTarget, &closed_parents);
-        invoke_listeners(host, entry.current, Some(true));
-        if !host.propagation_stopped() {
-            invoke_listeners(host, entry.current, Some(false));
-        }
-    }
-    for entry in path.iter().skip(1) {
-        if host.propagation_stopped() {
-            break;
-        }
-        let at_target = entry.target == entry.current;
-        if !host.bubbles() && !at_target {
-            continue;
-        }
-        let phase = if at_target {
-            EventPhase::AtTarget
-        } else {
-            EventPhase::Bubbling
-        };
-        if has_listeners(host, entry.current, false) {
-            prepare_entry(host, &path, entry, phase, &closed_parents);
-            invoke_listeners(host, entry.current, Some(false));
-        }
-    }
-    host.set_target(Some(outside));
-    host.set_related_target(outside_related);
-    host.set_composed_path(Vec::new());
-    host.set_phase(EventPhase::None, None);
-    host.clear_propagation_flags();
-    host.dispatch_finished();
-    let checkable = activation.is_some();
-    let (inner, outer) = links.split_at(before_form);
-    if !checkable && !host.canceled() && inner.iter().any(|&id| host.activate_hyperlink(id)) {
-        return true;
-    }
-    let form_target = form_target.map(|id| (id, host.document().lease_node(id)));
-    let activation = crate::ClickActivation::new(
-        activation,
-        form_target,
-        host.canceled(),
-        host.activation_coordinates(),
-    );
-    let handled = finish_click(host, activation);
-    if !checkable && !handled && !host.canceled() {
-        for &id in outer {
-            if host.activate_hyperlink(id) {
-                break;
-            }
-        }
-    }
-    !host.canceled()
+    dispatch.finish(host)
 }
 
 // Element names survive adoption. Snapshot path order and candidate identities,
@@ -633,33 +510,6 @@ fn has_listeners(host: &dyn DispatchHost, target: EventTargetId, capture: bool) 
         .any(|listener| !listener.removed.get() && listener.capture == capture)
 }
 
-/// "Inner invoke": run matching listeners registered on `target` (with the
-/// given capture flag), in order, against a snapshot of the list.
-fn invoke_listeners(host: &mut dyn DispatchHost, target: EventTargetId, capture: Option<bool>) {
-    let event_type = host.event_type();
-    let selected_type = listener_event_type(host, target);
-    let listeners = host.listeners(target, &selected_type);
-    host.set_event_type(&selected_type);
-    for listener in listeners {
-        if listener.removed.get() {
-            continue;
-        }
-        if capture.is_some_and(|c| c != listener.capture) {
-            continue;
-        }
-        if listener.once {
-            host.remove_listener(target, &listener);
-        }
-        host.set_in_passive_listener(listener.passive);
-        host.invoke(&listener);
-        host.set_in_passive_listener(false);
-        if host.immediate_propagation_stopped() {
-            break;
-        }
-    }
-    host.set_event_type(&event_type);
-}
-
 #[cfg(test)]
 mod lifetime_tests {
     use super::*;
@@ -711,6 +561,7 @@ mod host_listener_tests {
         event_name: String,
         legacy: bool,
         names: Vec<String>,
+        passive: bool,
     }
 
     const MOVED: EventTargetId = EventTargetId::Other(99);
@@ -736,7 +587,12 @@ mod host_listener_tests {
         }
         fn set_phase(&mut self, _: EventPhase, _: Option<EventTargetId>) {}
         fn set_target(&mut self, _: Option<EventTargetId>) {}
-        fn set_in_passive_listener(&mut self, _: bool) {}
+        fn set_in_passive_listener(&mut self, passive: bool) {
+            self.passive = passive;
+        }
+        fn handles_click_activation(&self) -> bool {
+            self.event_name == "click"
+        }
         fn propagation_stopped(&self) -> bool {
             false
         }
@@ -832,12 +688,104 @@ mod host_listener_tests {
             event_name: "ping".into(),
             legacy: false,
             names: Vec::new(),
+            passive: false,
         };
         dispatch(&mut host, EventTargetId::Node(inner));
         assert_eq!(host.invoked, [1, 2]);
         // The `once` listener was removed where the node lives now.
         assert!(host.elsewhere.borrow().listeners(MOVED, "ping").is_empty());
     }
+    #[test]
+    fn resumed_dispatch_observes_removal_and_snapshots_the_next_phase() {
+        let document = BaseDocument::new(DocumentConfig::default());
+        let mut host = MovingHost {
+            outer: document.root_node().id,
+            document: RefCell::new(document),
+            elsewhere: RefCell::default(),
+            moved: Cell::new(false),
+            invoked: Vec::new(),
+            event_name: "ping".into(),
+            legacy: false,
+            names: Vec::new(),
+            passive: false,
+        };
+        let target = EventTargetId::Other(2);
+        let capture = ListenerOptions {
+            capture: true,
+            ..Default::default()
+        };
+        {
+            let mut doc = host.document_mut();
+            doc.event_listeners.add(
+                target,
+                "ping",
+                10,
+                ListenerOptions {
+                    once: true,
+                    ..capture
+                },
+            );
+            doc.event_listeners.add(target, "ping", 11, capture);
+        }
+        let mut dispatch = Dispatch::begin(&mut host, target);
+        assert_eq!(dispatch.next_listener(&mut host).unwrap().callback, 10);
+        {
+            let mut doc = host.document_mut();
+            let listeners = &mut doc.event_listeners;
+            assert_eq!(listeners.listeners(target, "ping").len(), 1);
+            listeners.remove(target, "ping", 11, true);
+            listeners.add(target, "ping", 12, capture);
+            listeners.add(target, "ping", 13, ListenerOptions::default());
+        }
+        assert_eq!(dispatch.next_listener(&mut host).unwrap().callback, 13);
+        assert!(dispatch.next_listener(&mut host).is_none());
+        assert!(dispatch.finish(&mut host));
+    }
+
+    #[test]
+    fn interrupted_dispatch_restores_the_event_and_rolls_back_preactivation() {
+        let mut document = BaseDocument::new(DocumentConfig::default());
+        let checkbox = {
+            let mut tree = document.mutate();
+            let id = tree.create_element(QualName::new(None, ns!(html), "input".into()), vec![]);
+            tree.set_attribute(id, QualName::new(None, ns!(), "type".into()), "checkbox");
+            id
+        };
+        let target = EventTargetId::Node(checkbox);
+        let mut host = MovingHost {
+            outer: checkbox,
+            document: RefCell::new(document),
+            elsewhere: RefCell::default(),
+            moved: Cell::new(false),
+            invoked: Vec::new(),
+            event_name: "click".into(),
+            legacy: true,
+            names: Vec::new(),
+            passive: false,
+        };
+        for (name, registered) in [("click", "click"), ("transitionend", "webkitTransitionEnd")] {
+            host.event_name = name.into();
+            host.document_mut().event_listeners.add(
+                target,
+                registered,
+                4,
+                ListenerOptions {
+                    passive: true,
+                    ..Default::default()
+                },
+            );
+            let mut dispatch = Dispatch::begin(&mut host, target);
+            assert_eq!(host.document().checkedness(checkbox), name == "click");
+            assert_eq!(dispatch.next_listener(&mut host).unwrap().callback, 4);
+            assert!(host.passive);
+            assert_eq!(host.event_name, registered);
+            assert!(!dispatch.finish(&mut host));
+            assert!(!host.document().checkedness(checkbox));
+            assert!(!host.passive);
+            assert_eq!(host.event_name, name);
+        }
+    }
+
     #[test]
     fn trusted_legacy_names_are_fallbacks_per_target_without_double_delivery() {
         for (standard, trusted, expected) in [
@@ -855,6 +803,7 @@ mod host_listener_tests {
                 event_name: "transitionend".into(),
                 legacy: trusted,
                 names: Vec::new(),
+                passive: false,
             };
             let target = EventTargetId::Other(2);
             if standard {
