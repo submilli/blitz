@@ -249,6 +249,7 @@ pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeDat
 pub use parley;
 pub use parley::FontContext;
 pub use query_selector::MAX_SELECTOR_NESTING;
+pub use resolve::RenderPass;
 pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
 pub use tree::NodeTree;
 

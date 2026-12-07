@@ -261,3 +261,38 @@ fn a_frame_chain_shares_one_box_depth_limit() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn overlapping_render_roots_share_layout_and_drain_child_stylesheet_completions() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut parent = BaseDocument::new(DocumentConfig::default());
+    let root = parent.root_node().id;
+    let html = element(&mut parent, root, "html");
+    let frame = element(&mut parent, html, "iframe");
+
+    let mut child = BaseDocument::new(DocumentConfig::default());
+    let root = child.root_node().id;
+    let html = element(&mut child, root, "html");
+    let link = element(&mut child, html, "link");
+    let target = element(&mut child, html, "div");
+    let child = Rc::new(RefCell::new(child));
+    parent.set_sub_document(frame, Box::new(child.clone()));
+
+    let mut pass = crate::RenderPass::default();
+    pass.resolve(&mut parent, 0.0);
+    let parent_generation = parent.tree().geometry_generation();
+    let child_generation = child.borrow().tree().geometry_generation();
+    pass.resolve(&mut child.borrow_mut(), 0.0);
+    assert_eq!(
+        child.borrow().tree().geometry_generation(),
+        child_generation
+    );
+
+    queue_pending_sheet(&mut child.borrow_mut(), link);
+    pass.resolve(&mut parent, 0.0);
+    assert_eq!(parent.tree().geometry_generation(), parent_generation);
+    let child = child.borrow();
+    assert!(child.tree().geometry_generation() > child_generation);
+    assert_eq!(child.resolved_style_value(target, "width"), "30px");
+}

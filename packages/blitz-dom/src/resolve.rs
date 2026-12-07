@@ -34,22 +34,44 @@ use crate::{
     node::{NodeFlags, TextBrush},
 };
 
+/// Resolves overlapping document trees during one script-free rendering opportunity.
+/// Start a fresh pass after script, DOM mutations or an independent geometry flush.
+#[derive(Default)]
+pub struct RenderPass {
+    /// The embedding depth affects box construction even at the same viewport size.
+    resolved_depths: std::collections::HashMap<usize, usize>,
+}
+
+impl RenderPass {
+    pub fn resolve(&mut self, document: &mut BaseDocument, time: f64) {
+        document.resolve_in_pass(time, Some(self));
+    }
+}
+
 impl BaseDocument {
     /// Ingest resource completions, then restyle and lay out the tree.
     pub fn resolve(&mut self, current_time_for_animations: f64) {
-        self.handle_messages();
+        self.resolve_in_pass(current_time_for_animations, None);
+    }
+
+    fn resolve_in_pass(&mut self, time: f64, mut pass: Option<&mut RenderPass>) {
+        if self.drain_document_messages()
+            && let Some(pass) = pass.as_deref_mut()
+        {
+            pass.resolved_depths.remove(&self.id());
+        }
         // Normal rendering waits for critical sheets to avoid painting an
         // incomplete cascade and starting transitions from unstyled values.
         if self.has_pending_critical_resources() {
             return;
         }
-        self.layout_document_tree(current_time_for_animations, true);
+        self.layout_document_tree(time, true, pass);
     }
 
     /// Synchronous geometry reads flush rendering without delivering queued
     /// resource completions in the middle of the caller's script.
     pub fn flush_style_and_layout(&mut self, current_time_for_animations: f64) {
-        self.layout_document_tree(current_time_for_animations, false);
+        self.layout_document_tree(current_time_for_animations, false, None);
     }
 
     /// Measure an embedding element before attaching a child document. Only
@@ -183,10 +205,27 @@ impl BaseDocument {
         true
     }
 
-    fn layout_document_tree(&mut self, time: f64, deliver_resources: bool) {
+    fn layout_document_tree(
+        &mut self,
+        time: f64,
+        deliver_resources: bool,
+        mut pass: Option<&mut RenderPass>,
+    ) {
         debug_timer!(timer, feature = "log-phase-times");
-        if !self.layout_this_document(time) {
-            return;
+        let resolved = pass.as_ref().is_some_and(|pass| {
+            pass.resolved_depths.get(&self.id()) == Some(&self.box_depth_base)
+                && time <= self.animation_time
+                && self.pending_device_changes.is_empty()
+                && !self.root_node().has_dirty_descendants()
+                && !self.is_animating()
+        });
+        if !resolved {
+            if !self.layout_this_document(time) {
+                return;
+            }
+            if let Some(pass) = pass.as_deref_mut() {
+                pass.resolved_depths.insert(self.id(), self.box_depth_base);
+            }
         }
         let time = self.animation_time;
         timer.record_time("owner");
@@ -201,7 +240,7 @@ impl BaseDocument {
                 sub_doc.set_viewport(viewport);
                 sub_doc.box_depth_base = box_depth_base;
                 if deliver_resources {
-                    sub_doc.resolve(time);
+                    sub_doc.resolve_in_pass(time, pass.as_deref_mut());
                 } else {
                     sub_doc.flush_style_and_layout(time);
                 }

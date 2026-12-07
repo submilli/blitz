@@ -1478,6 +1478,11 @@ impl BaseDocument {
     }
 
     pub fn handle_messages(&mut self) {
+        self.drain_document_messages();
+    }
+
+    pub(crate) fn drain_document_messages(&mut self) -> bool {
+        let mut changed = !self.failed_image_inputs.is_empty();
         for (id, source) in std::mem::take(&mut self.failed_image_inputs) {
             self.fail_image_input(id, &source);
         }
@@ -1486,11 +1491,13 @@ impl BaseDocument {
         let rx = self.rx.take().unwrap();
 
         while let Ok(msg) = rx.try_recv() {
+            changed = true;
             self.handle_message(msg);
         }
 
         // Put Reciever back
         self.rx = Some(rx);
+        changed
     }
 
     pub fn handle_message(&mut self, msg: DocumentEvent) {
