@@ -231,6 +231,44 @@ mod tests {
     }
 
     #[test]
+    fn text_replacement_moves_buffers_into_fresh_nodes() {
+        let mut document = BaseDocument::new(DocumentConfig::default());
+        let fragment = document.mutate().try_create_document_fragment().unwrap();
+        let text = DomString::from("first");
+        let bytes = text.as_str_lossy().as_ptr();
+        document
+            .mutate()
+            .try_set_text_content(fragment, text)
+            .unwrap();
+        let first = document.nodes[fragment].children[0];
+        assert_eq!(document.character_data(first).unwrap().as_ptr(), bytes);
+
+        let units = vec![0xd800, 0x61];
+        let buffer = units.as_ptr();
+        let replacement = DomString::from_utf16(units);
+        let projection = replacement.as_str_lossy().as_ptr();
+        document
+            .mutate()
+            .try_set_text_content(fragment, replacement)
+            .unwrap();
+        let second = document.nodes[fragment].children[0];
+        assert_ne!(first, second);
+        assert_eq!(document.nodes[first].parent, None);
+        assert_eq!(document.character_data(first), Some("first"));
+        let stored = document.character_data_dom(second).unwrap();
+        assert_eq!(stored.to_utf16().as_ptr(), buffer);
+        assert_eq!(stored.as_str_lossy().as_ptr(), projection);
+        assert_eq!(stored.to_utf16().as_ref(), &[0xd800, 0x61]);
+
+        document
+            .mutate()
+            .try_set_text_content(fragment, "")
+            .unwrap();
+        assert!(document.nodes[fragment].children.is_empty());
+        assert_eq!(document.nodes[second].parent, None);
+    }
+
+    #[test]
     fn rejected_text_replacement_preserves_children_and_clear_still_works() {
         let mut document = BaseDocument::new(DocumentConfig {
             node_limit: Some(4),

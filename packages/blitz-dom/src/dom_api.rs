@@ -884,7 +884,7 @@ impl DocumentMutator<'_> {
         let value = value.into();
         match self.doc.node_type(id) {
             node_type::ELEMENT | node_type::DOCUMENT_FRAGMENT => {
-                let text = (!value.is_empty()).then(|| self.create_text_node(&value));
+                let text = (!value.is_empty()).then(|| self.create_text_node(value));
                 self.replace_all(id, text);
             }
             node_type::TEXT | node_type::COMMENT | node_type::PROCESSING_INSTRUCTION => {
