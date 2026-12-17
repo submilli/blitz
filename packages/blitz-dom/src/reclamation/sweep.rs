@@ -39,8 +39,8 @@ impl BaseDocument {
         for &id in &dead {
             self.parser_forms.remove(id);
             self.event_listeners.remove_target(EventTargetId::Node(id));
-            self.nodes.remove(id);
         }
+        self.nodes.remove_swept(&dead);
         dead
     }
 

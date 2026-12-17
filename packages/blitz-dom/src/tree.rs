@@ -209,6 +209,32 @@ impl NodeTree {
         Some(node)
     }
 
+    /// Remove the fresh sweep's dead slots in order, preserving the free list.
+    pub(crate) fn remove_swept(&mut self, dead: &[NodeId]) {
+        // Rebuilding only pays when most nodes die. Bound both scans by
+        // the batch size even after a much larger historical document.
+        let scan_limit = dead.len().saturating_mul(3);
+        if dead.len() <= self.len() / 2
+            || self.map.capacity() > scan_limit
+            || self.style_ids.capacity() > scan_limit
+        {
+            for &id in dead {
+                self.remove(id);
+            }
+            return;
+        }
+
+        self.invalidate_ancestry();
+        self.style_ids.clear();
+        for &id in dead {
+            self.map.remove(to_key(id));
+        }
+        for (key, node) in &self.map {
+            self.style_ids
+                .insert(node.style_identity().as_ptr() as usize, to_id(key));
+        }
+    }
+
     /// Iterate over all live `(NodeId, &Node)` pairs.
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, &Node)> {
         self.map.iter().map(|(key, node)| (to_id(key), node))

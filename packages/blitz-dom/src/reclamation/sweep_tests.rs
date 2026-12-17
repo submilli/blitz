@@ -284,3 +284,52 @@ fn sweep_preserves_dead_order_across_inline_membership_boundary() {
         assert!(live.iter().all(|&id| doc.nodes.contains_exact_id(id)));
     }
 }
+
+#[test]
+fn sweep_keeps_only_live_style_identities_across_slot_reuse() {
+    use style::animation::AnimationSetKey;
+    use style::dom::TNode;
+
+    for extra_dead in [0, 128] {
+        let mut doc = BaseDocument::new(DocumentConfig {
+            font_ctx: Some(crate::test_font_ctx()),
+            ..Default::default()
+        });
+        let root = doc.root_node_id;
+        let html = element(&mut doc, "html");
+        let removed = element(&mut doc, "span");
+        doc.mutate().append_children(root, &[html]);
+        doc.mutate().append_children(html, &[removed]);
+        doc.resolve(0.0);
+        doc.mutate().remove_node(removed);
+        for _ in 0..extra_dead {
+            element(&mut doc, "div");
+        }
+        let live = (&doc.nodes[html]).opaque();
+        let stale = (&doc.nodes[removed]).opaque();
+        for id in [html, removed] {
+            doc.snapshot_node(id);
+            let key = AnimationSetKey::new_for_non_pseudo((&doc.nodes[id]).opaque());
+            doc.animations.sets.write().entry(key).or_default();
+        }
+        assert!(doc.snapshots.contains_key(&stale));
+        let dead = doc.reclaim_detached_nodes(&[]);
+        assert!(dead.contains(&removed));
+        for (opaque, expected) in [(live, Some(html)), (stale, None)] {
+            assert_eq!(doc.nodes.node_for_style_identity(opaque.id()), expected);
+            assert_eq!(doc.snapshots.contains_key(&opaque), expected.is_some());
+            let key = AnimationSetKey::new_for_non_pseudo(opaque);
+            assert_eq!(
+                doc.animations.sets.read().contains_key(&key),
+                expected.is_some()
+            );
+        }
+        for _ in &dead {
+            let id = element(&mut doc, "div");
+            let opaque = (&doc.nodes[id]).opaque();
+            assert_eq!(doc.nodes.node_for_style_identity(opaque.id()), Some(id));
+        }
+        assert!(!doc.nodes.contains_key(removed));
+        assert_eq!(doc.nodes.node_for_style_identity(live.id()), Some(html));
+    }
+}
