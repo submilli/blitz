@@ -43,6 +43,11 @@ impl NodeReachability {
             }
         }
         for &(from, to) in &self.directed_edges {
+            // The first native root (normally the document) is already queued.
+            // Detached nodes often have only this outgoing ownership edge.
+            if self.roots.first() == Some(&to) {
+                continue;
+            }
             if live.contains(&from) && live.contains(&to) {
                 neighbors.entry(from).or_default().push(to);
             }

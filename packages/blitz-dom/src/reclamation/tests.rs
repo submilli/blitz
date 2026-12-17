@@ -177,3 +177,38 @@ fn deferred_inline_layout_keeps_brush_and_box_nodes_until_drained() {
         HashSet::from([doc.root_node_id, doc.template_document(doc.root_node_id)])
     );
 }
+
+#[test]
+fn directed_document_links_preserve_closure_for_any_root_order() {
+    let mut doc = BaseDocument::new(DocumentConfig::default());
+    let root = doc.root_node_id;
+    let stale = element(&mut doc, "div");
+    doc.mutate().remove_and_drop_node(stale);
+    let detached = element(&mut doc, "div");
+    let template = element(&mut doc, "template");
+    let contents = doc.mutate().try_ensure_template_contents(template).unwrap();
+    let owner = doc.template_document(root);
+    let mut graph = doc.node_reachability();
+    graph
+        .directed_edges
+        .extend([(owner, template), (stale, detached)]);
+
+    // With all roots supplied by the embedder, every directed edge is traversable.
+    for roots in [
+        vec![],
+        vec![root],
+        vec![owner, root],
+        vec![stale, root],
+        vec![detached],
+    ] {
+        for held in [vec![], vec![contents], vec![detached], vec![stale]] {
+            graph.roots.clear();
+            let all = [roots.as_slice(), held.as_slice()].concat();
+            let expected = graph.retained_nodes(&all);
+            graph.roots.clone_from(&roots);
+            assert_eq!(graph.retained_nodes(&held), expected);
+            assert!(!expected.contains(&stale));
+            assert_eq!(expected.contains(&detached), all.contains(&detached));
+        }
+    }
+}
