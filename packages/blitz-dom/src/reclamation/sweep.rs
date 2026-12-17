@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use crate::dom_events::EventTargetId;
 use crate::{BaseDocument, NodeId};
 
+pub(super) const INLINE_SURVIVOR_LIMIT: usize = 16;
+
 impl BaseDocument {
     /// Release detached native nodes not reachable from engine or embedder roots.
     ///
@@ -13,13 +15,21 @@ impl BaseDocument {
     /// derived caches are scrubbed before slots are freed and marked for rebuild.
     /// Returned generation IDs can be used to prune embedder caches.
     pub fn reclaim_detached_nodes(&mut self, embedder_roots: &[NodeId]) -> Vec<NodeId> {
-        let graph = self.node_reachability();
-        let live = graph.retained_nodes(embedder_roots);
-        let dead: Vec<_> = graph
-            .nodes
-            .into_iter()
-            .filter(|id| !live.contains(id))
-            .collect();
+        // Native work already roots the document. Only embedders need its
+        // incoming ownership edges in the snapshot.
+        let graph = self.collect_reachability(Some(self.root_node_id));
+        // The tree still has exactly the generations captured by this fresh graph.
+        let live = graph.retained_with(embedder_roots, |id| self.nodes.contains_exact_id(id));
+        let mut dead = graph.nodes;
+        // When few nodes survive, a short inline scan avoids hashing every
+        // discarded ID. Keep the scan bounded for larger live documents.
+        if live.len() <= INLINE_SURVIVOR_LIMIT {
+            let survivors: smallvec::SmallVec<[NodeId; INLINE_SURVIVOR_LIMIT]> =
+                live.iter().copied().collect();
+            dead.retain(|id| !survivors.contains(id));
+        } else {
+            dead.retain(|id| !live.contains(id));
+        }
         if dead.is_empty() {
             return dead;
         }

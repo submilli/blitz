@@ -221,3 +221,66 @@ fn anonymous_layout_borrows_are_scrubbed_before_reconstruction() {
     assert!(doc.get_client_bounding_rect(block).is_some());
     assert!(doc.node_count() <= doc.node_limit);
 }
+
+#[test]
+fn fresh_sweep_matches_snapshot_membership_across_slot_reuse() {
+    let mut doc = BaseDocument::new(DocumentConfig::default());
+    let stale = element(&mut doc, "div");
+    assert_eq!(doc.reclaim_detached_nodes(&[]), vec![stale]);
+    let replacement = element(&mut doc, "div");
+    let malformed = NodeId::from_u64(replacement.as_u64() ^ (1 << 32));
+    let template = element(&mut doc, "template");
+    let contents = doc.mutate().try_ensure_template_contents(template).unwrap();
+    let child = element(&mut doc, "span");
+    doc.mutate().append_children(contents, &[child]);
+    let pin = doc.resource_pin(template);
+    doc.nodes[child].layout_parent.set(Some(replacement));
+
+    let roots = [stale, malformed];
+    let graph = doc.node_reachability();
+    let expected = graph.retained_nodes(&roots);
+    let sweep = doc.collect_reachability(Some(doc.root_node_id));
+    let ownership = (replacement, doc.root_node_id);
+    assert!(graph.directed_edges.contains(&ownership));
+    assert!(!sweep.directed_edges.contains(&ownership));
+    assert_eq!(sweep.nodes, graph.nodes);
+    assert!(expected.contains(&child));
+    assert!(!expected.contains(&malformed));
+    assert_eq!(
+        sweep.retained_with(&roots, |id| doc.nodes.contains_exact_id(id)),
+        expected
+    );
+    assert_eq!(doc.reclaim_detached_nodes(&roots), vec![replacement]);
+    assert_eq!(doc.nodes[child].layout_parent.get(), None);
+    drop(pin);
+    assert!(doc.reclaim_detached_nodes(&[child]).is_empty());
+    let graph = doc.node_reachability();
+    let expected = graph.retained_nodes(&[]);
+    let dead: Vec<_> = graph
+        .nodes
+        .into_iter()
+        .filter(|id| !expected.contains(id))
+        .collect();
+    assert!(dead.contains(&template));
+    assert_eq!(doc.reclaim_detached_nodes(&[]), dead);
+}
+
+#[test]
+fn sweep_preserves_dead_order_across_inline_membership_boundary() {
+    use super::sweep::INLINE_SURVIVOR_LIMIT;
+
+    for survivor_count in [INLINE_SURVIVOR_LIMIT, INLINE_SURVIVOR_LIMIT + 1] {
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let mut roots = Vec::new();
+        let mut dead = Vec::new();
+        for _ in doc.node_count()..survivor_count {
+            roots.push(element(&mut doc, "div"));
+            dead.push(element(&mut doc, "span"));
+        }
+        let live = doc.node_reachability().retained_nodes(&roots);
+        assert_eq!(live.len(), survivor_count);
+        assert_eq!(doc.reclaim_detached_nodes(&roots), dead);
+        assert_eq!(doc.node_count(), survivor_count);
+        assert!(live.iter().all(|&id| doc.nodes.contains_exact_id(id)));
+    }
+}

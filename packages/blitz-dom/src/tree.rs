@@ -148,6 +148,13 @@ impl NodeTree {
         self.map.contains_key(to_key(id))
     }
 
+    /// Match membership in the IDs returned by iteration. Slotmap normalizes
+    /// even versions on import, so a raw embedder ID must also round-trip.
+    pub(crate) fn contains_exact_id(&self, id: NodeId) -> bool {
+        let key = to_key(id);
+        to_id(key) == id && self.map.contains_key(key)
+    }
+
     /// Get a reference to the node with the given id, if it is still live.
     pub fn get(&self, id: NodeId) -> Option<&Node> {
         self.map.get(to_key(id))
