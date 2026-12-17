@@ -724,11 +724,11 @@ impl DocumentMutator<'_> {
     }
 
     /// The nodes actually inserted for `node`: a fragment's children, or the node.
-    fn insertion_nodes(&self, node: NodeId) -> Vec<NodeId> {
+    fn insertion_nodes(&self, node: NodeId) -> smallvec::SmallVec<[NodeId; 1]> {
         if self.doc.node_type(node) == node_type::DOCUMENT_FRAGMENT {
-            self.doc.nodes[node].children.to_vec()
+            smallvec::SmallVec::from_slice(&self.doc.nodes[node].children)
         } else {
-            vec![node]
+            smallvec::SmallVec::from_buf([node])
         }
     }
 

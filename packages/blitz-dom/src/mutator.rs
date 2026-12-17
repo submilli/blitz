@@ -915,7 +915,8 @@ impl DocumentMutator<'_> {
     /// It records no mutations: its caller,
     /// `replace_all`, records one for the whole replacement.
     pub(crate) fn detach_children(&mut self, parent_id: NodeId) {
-        let children = self.doc.nodes[parent_id].children.to_vec();
+        let children =
+            smallvec::SmallVec::<[NodeId; 1]>::from_slice(&self.doc.nodes[parent_id].children);
         if children.is_empty() {
             return;
         }

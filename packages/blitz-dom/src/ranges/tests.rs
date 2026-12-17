@@ -3,9 +3,10 @@ use crate::{BaseDocument, DocumentConfig, NodeId, tree_notifications::TreeObserv
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
-struct Points(RefCell<Vec<Boundary>>);
+struct Points(RefCell<Vec<Boundary>>, RefCell<Vec<NodeId>>);
 impl TreeObserver for Points {
     fn removing(&self, doc: &BaseDocument, node: NodeId) {
+        self.1.borrow_mut().push(node);
         for point in self.0.borrow_mut().iter_mut() {
             *point = point.removing(doc, node);
         }
@@ -297,4 +298,50 @@ fn inner_refusal_leaves_the_enclosing_split_reversible() {
     assert!(doc.finish_insertion_split(inner, true));
     assert!(doc.finish_insertion_split(outer, true));
     assert_eq!(doc.character_data(text), Some("abcdef"));
+}
+
+#[test]
+fn replace_all_preserves_range_and_record_order_across_child_counts() {
+    use crate::mutations::MutationRecord;
+    let (mut doc, points, parent, text) = setup();
+    let mut m = doc.mutate();
+    let fragment = m.create_document_fragment();
+    let first = m.create_text_node("one");
+    let last = m.create_text_node("two");
+    m.append_children(fragment, &[first, last]);
+    drop(m);
+
+    doc.set_mutation_recording(true);
+    *points.0.borrow_mut() = vec![point(text, 2), point(parent, 1)];
+    doc.mutate().replace_all(parent, Some(fragment));
+    assert_eq!(*points.0.borrow(), [point(parent, 0); 2]);
+    assert!(doc.get_node(fragment).unwrap().children.is_empty());
+    assert_eq!(doc.get_node(text).unwrap().parent, None);
+    let record = |removed, added| MutationRecord::ChildList {
+        target: parent,
+        removed,
+        added,
+        previous_sibling: None,
+        next_sibling: None,
+    };
+    assert_eq!(
+        doc.take_mutation_records(),
+        [record(vec![text], vec![first, last])]
+    );
+
+    points.1.borrow_mut().clear();
+    *points.0.borrow_mut() = vec![point(last, 1), point(parent, 2)];
+    doc.mutate().replace_all(parent, Some(text));
+    assert_eq!(*points.1.borrow(), [first, last]);
+    assert_eq!(*points.0.borrow(), [point(parent, 0); 2]);
+    assert_eq!(
+        doc.take_mutation_records(),
+        [record(vec![first, last], vec![text])]
+    );
+
+    doc.mutate().replace_all(parent, Some(fragment));
+    assert!(doc.get_node(parent).unwrap().children.is_empty());
+    assert_eq!(doc.take_mutation_records(), [record(vec![text], vec![])]);
+    doc.mutate().replace_all(parent, None);
+    assert!(doc.take_mutation_records().is_empty());
 }
