@@ -11,6 +11,8 @@ use thin_vec::ThinVec;
 /// A DOM child list: callers supply unique node IDs and valid insertion offsets.
 /// All mutation goes through this type; read-only slices cannot invalidate the
 /// index. `positions` stores physical offsets into `nodes`, including `start`.
+/// An empty index covers zero or one child. Once built, the index stays
+/// valid even when removals leave a single child.
 /// Removing near either end is amortized constant time. Middle removals shift
 /// the shorter side; insertions shift the suffix.
 #[derive(Clone, Debug, Default)]
@@ -52,6 +54,9 @@ impl Children {
     }
 
     pub fn position(&self, id: NodeId) -> Option<usize> {
+        if self.positions.is_empty() {
+            return (self.first() == Some(&id)).then_some(0);
+        }
         self.positions.get(&id)?.checked_sub(self.start)
     }
 
@@ -63,10 +68,9 @@ impl Children {
         self.first_legend.take();
         self.first_summary.take();
         self.compact_if_needed();
-        for &id in ids {
-            self.positions.insert(id, self.nodes.len());
-            self.nodes.push(id);
-        }
+        let index = self.nodes.len();
+        self.nodes.extend_from_slice(ids);
+        self.reindex(index..self.nodes.len());
     }
 
     /// Insert a contiguous group; callers provide unique, detached node IDs.
@@ -81,6 +85,14 @@ impl Children {
     pub fn remove_id(&mut self, id: NodeId) -> bool {
         self.first_legend.take();
         self.first_summary.take();
+        if self.positions.is_empty() {
+            if self.first() != Some(&id) {
+                return false;
+            }
+            self.nodes.clear();
+            self.start = 0;
+            return true;
+        }
         let Some(index) = self.positions.remove(&id) else {
             return false;
         };
@@ -130,6 +142,15 @@ impl Children {
     }
 
     fn reindex(&mut self, range: Range<usize>) {
+        let range = if self.positions.is_empty() {
+            if self.len() <= 1 {
+                return;
+            }
+            // Promotion must include any previously unindexed child.
+            self.start..self.nodes.len()
+        } else {
+            range
+        };
         for index in range {
             self.positions.insert(self.nodes[index], index);
         }
@@ -173,6 +194,42 @@ impl<'a> IntoIterator for &'a Children {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn singleton_index_is_deferred_until_a_sibling_arrives() {
+        let [a, b, c] = [1, 2, 3].map(NodeId::from_u64);
+        let mut children = Children::default();
+        children.first_legend.set(None).unwrap();
+        children.first_summary.set(None).unwrap();
+        children.push(a);
+        assert!(children.first_legend.get().is_none());
+        assert!(children.first_summary.get().is_none());
+        assert_eq!(children.positions.capacity(), 0);
+        assert_eq!(children.position(a), Some(0));
+        assert!(!children.remove_id(b));
+        for index in 0..=1 {
+            let mut pair = children.clone();
+            pair.insert_slice(index, &[b]);
+            assert_eq!(pair.position(a), Some(1 - index));
+            assert_eq!(pair.position(b), Some(index));
+            assert!(pair.remove_id(b));
+            assert_eq!(pair.position(a), Some(0));
+        }
+        assert!(children.remove_id(a));
+        assert_eq!(children.position(a), None);
+        children.insert_slice(0, &[a]);
+        children.extend_from_slice(&[b, c]);
+        assert_eq!(children.position(a), Some(0));
+        assert!(children.remove_id(a));
+        assert_eq!(children.start, 1);
+        children.retain(|id| *id == c);
+        assert_eq!(children.position(b), None);
+        assert_eq!(children.position(c), Some(0));
+        children.push(a);
+        assert_eq!(children.position(c), Some(0));
+        children.clear();
+        assert_eq!(children.position(c), None);
+    }
 
     #[test]
     fn mixed_edits_match_an_ordered_reference() {
