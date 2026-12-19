@@ -181,14 +181,17 @@ impl BaseDocument {
         node_id: NodeId,
         mut cb: impl FnMut(NodeId, &mut BaseDocument),
     ) {
-        let mut stack = vec![node_id];
-        while let Some(id) = stack.pop() {
+        // A leaf needs no stack allocation. Read children only after the callback.
+        let mut stack = Vec::new();
+        let mut next = Some(node_id);
+        while let Some(id) = next {
             cb(id, self);
             let node = &self.nodes[id];
             stack.extend(node.children.iter().rev().copied());
             if let Some(root) = node.element_data().and_then(|e| e.shadow_root) {
                 stack.push(root);
             }
+            next = stack.pop();
         }
     }
 
@@ -612,5 +615,44 @@ impl BaseDocument {
             current = parent;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{BaseDocument, DocumentConfig, QualName, ns, shadow::ShadowRootInit};
+
+    #[test]
+    fn shadow_walk_reads_children_after_visiting_the_root() {
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let mut m = doc.mutate();
+        let host = m.create_element(QualName::new(None, ns!(html), "div".into()), vec![]);
+        let first = m.create_text_node("first");
+        let last = m.create_text_node("last");
+        let inner = m.create_text_node("inner");
+        drop(m);
+
+        let mut visited = Vec::new();
+        doc.iter_shadow_including_subtree_mut(first, |id, _| visited.push(id));
+        assert_eq!(visited, [first]);
+
+        visited.clear();
+        doc.iter_shadow_including_subtree_mut(host, |id, doc| {
+            visited.push(id);
+            if id == host {
+                let mut m = doc.mutate();
+                m.append_children(host, &[first, last]);
+                let shadow = m.attach_shadow(host, ShadowRootInit::default()).unwrap();
+                m.append_children(shadow, &[inner]);
+            }
+        });
+        let shadow = doc
+            .get_node(host)
+            .unwrap()
+            .element_data()
+            .unwrap()
+            .shadow_root
+            .unwrap();
+        assert_eq!(visited, [host, shadow, inner, first, last]);
     }
 }
