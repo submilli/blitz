@@ -207,3 +207,44 @@ fn inserted_options_follow_tree_order_across_roots_and_descendants() {
     doc.mutate().insert_nodes_before(last, &[group]);
     assert_eq!(doc.selected_options(select), [nested]);
 }
+
+#[test]
+fn only_html_select_boundaries_change_inherited_ownership() {
+    let mut doc = BaseDocument::new(Default::default());
+    let outer = element(&mut doc, "select");
+    for tag in ["select", "option", "datalist", "hr"] {
+        let html = element(&mut doc, tag);
+        let svg = doc
+            .mutate()
+            .try_create_element(QualName::new(None, ns!(svg), tag.into()), vec![])
+            .expect("test document admits fixed SVG element");
+        doc.mutate().append_children(outer, &[html, svg]);
+        let inner = element(&mut doc, "option");
+        let inherited = element(&mut doc, "option");
+        doc.mutate().append_children(html, &[inner]);
+        assert_eq!(doc.option_select(inner), (tag == "select").then_some(html));
+        // An HTML option parent is itself eligible for outer selection.
+        doc.mutate().remove_node(html);
+        doc.mutate().append_children(svg, &[inherited]);
+        assert_eq!(doc.option_select(inherited), Some(outer));
+        assert_eq!(doc.selected_option(outer), Some(inherited));
+        doc.mutate().remove_node(svg);
+        assert_eq!(doc.option_select(inherited), None);
+        assert_eq!(doc.selected_option(outer), None);
+    }
+}
+
+#[test]
+fn detaching_an_ownerless_group_preserves_nested_selection() {
+    let mut doc = BaseDocument::new(Default::default());
+    let parent = element(&mut doc, "div");
+    let group = element(&mut doc, "section");
+    let select = element(&mut doc, "select");
+    let option = element(&mut doc, "option");
+    doc.mutate().append_children(parent, &[group]);
+    doc.mutate().append_children(group, &[select]);
+    doc.mutate().append_children(select, &[option]);
+    doc.mutate().remove_node(group);
+    assert_eq!(doc.option_select(option), Some(select));
+    assert_eq!(doc.selected_option(select), Some(option));
+}

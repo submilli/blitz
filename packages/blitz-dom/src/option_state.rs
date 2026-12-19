@@ -83,6 +83,19 @@ impl BaseDocument {
         self.get_node(id)?.select_owner
     }
 
+    /// Select context passed from a parent to its children.
+    fn child_select_owner(&self, parent: NodeId) -> Option<NodeId> {
+        let node = self.get_node(parent)?;
+        if let Some(el) = node.element_data().filter(|el| el.name.ns == ns!(html)) {
+            match el.name.local.as_ref() {
+                "select" => return Some(parent),
+                "option" | "datalist" | "hr" => return None,
+                _ => {}
+            }
+        }
+        node.select_owner
+    }
+
     /// Iterative tree-order enumeration, bounded by the document node quota.
     pub fn select_options(&self, select: NodeId) -> Vec<NodeId> {
         self.select_option_entries(select)
@@ -346,14 +359,9 @@ impl DocumentMutator<'_> {
         let mut selected = std::collections::HashMap::new();
         // Finish each subtree before taking the next root from the caller.
         while let Some(id) = descendants.pop().or_else(|| roots.next()) {
-            let owner =
-                self.doc.nodes[id]
-                    .parent
-                    .and_then(|parent| match self.doc.option_tag(parent) {
-                        Some("select") => Some(parent),
-                        Some("option" | "datalist" | "hr") => None,
-                        _ => self.doc.nodes[parent].select_owner,
-                    });
+            let owner = self.doc.nodes[id]
+                .parent
+                .and_then(|parent| self.doc.child_select_owner(parent));
             let changed = self.doc.nodes[id].select_owner != owner;
             self.doc.nodes[id].select_owner = owner;
             if self.doc.option_tag(id) == Some("option") && self.doc.option_selectedness(id) {
@@ -373,18 +381,7 @@ impl DocumentMutator<'_> {
     }
 
     pub(crate) fn selection_children_changed(&mut self, parent: NodeId) {
-        if matches!(
-            self.doc.option_tag(parent),
-            Some("option" | "datalist" | "hr")
-        ) {
-            return;
-        }
-        let select = if self.doc.option_tag(parent) == Some("select") {
-            Some(parent)
-        } else {
-            self.doc.option_select(parent)
-        };
-        if let Some(select) = select {
+        if let Some(select) = self.doc.child_select_owner(parent) {
             self.reconcile_select(select);
         }
     }

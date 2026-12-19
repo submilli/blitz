@@ -894,7 +894,10 @@ impl DocumentMutator<'_> {
         node.flat_parent.set(crate::node::FlatParent::Dom);
         let parent_id = node.parent.take()?;
         self.doc.refresh_custom_form_associations();
-        self.selection_inserted(&[node_id]);
+        // Detachment only changes inherited select context for an owned root.
+        if self.doc.nodes[node_id].select_owner.is_some() {
+            self.selection_inserted(&[node_id]);
+        }
         self.mutations_occurred |= node_is_in_document;
         Some(parent_id)
     }
