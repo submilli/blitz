@@ -169,6 +169,48 @@ mod tests {
         assert_eq!(doc.get_element_by_id_in(root, &"[a].# b".into()), None);
         assert_eq!(doc.get_element_by_id_in(root, &"changed".into()), Some(a));
     }
+
+    #[test]
+    fn inserting_text_and_moving_elements_preserves_id_scope() {
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let document = doc.root_node().id;
+        let host = element(&mut doc, "host".into());
+        doc.mutate().append_children(document, &[host]);
+        let shadow = doc
+            .mutate()
+            .attach_shadow(host, crate::shadow::ShadowRootInit::default())
+            .unwrap();
+        let child = element(&mut doc, "child".into());
+        let inner = element(&mut doc, "inner".into());
+        doc.mutate().append_children(child, &[inner]);
+        let nested = doc
+            .mutate()
+            .attach_shadow(child, crate::shadow::ShadowRootInit::default())
+            .unwrap();
+        let hidden = element(&mut doc, "hidden".into());
+        doc.mutate().append_children(nested, &[hidden]);
+
+        for parent in [host, shadow, host] {
+            let text = doc.mutate().create_text_node("value");
+            doc.mutate().pre_insert(text, parent, None).unwrap();
+            doc.mutate().pre_insert(child, parent, None).unwrap();
+            assert!(doc.nodes[text].flags.is_in_document());
+            assert_eq!(doc.nodes[text].parent, Some(parent));
+            assert_eq!(doc.get_element_by_id("hidden"), None);
+            assert_eq!(
+                doc.get_element_by_id_in(nested, &"hidden".into()),
+                Some(hidden)
+            );
+            for (id, node) in [("child", child), ("inner", inner)] {
+                assert_eq!(doc.get_element_by_id(id), (parent == host).then_some(node));
+                assert_eq!(
+                    doc.get_element_by_id_in(shadow, &id.into()),
+                    (parent == shadow).then_some(node)
+                );
+            }
+        }
+    }
+
     #[test]
     fn shadow_attribute_changes_never_enter_the_document_id_index() {
         let mut doc = BaseDocument::new(DocumentConfig::default());
