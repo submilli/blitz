@@ -341,9 +341,11 @@ impl DocumentMutator<'_> {
 
     pub(crate) fn selection_inserted(&mut self, children: &[NodeId]) {
         // Inserted selected options take precedence even before the old selection.
-        let mut pending = children.iter().rev().copied().collect::<Vec<_>>();
+        let mut roots = children.iter().copied();
+        let mut descendants = Vec::new();
         let mut selected = std::collections::HashMap::new();
-        while let Some(id) = pending.pop() {
+        // Finish each subtree before taking the next root from the caller.
+        while let Some(id) = descendants.pop().or_else(|| roots.next()) {
             let owner =
                 self.doc.nodes[id]
                     .parent
@@ -362,7 +364,7 @@ impl DocumentMutator<'_> {
             // Descendant ownership is unchanged when the inherited context is
             // unchanged. This keeps unrelated deep-tree construction linear.
             if changed {
-                pending.extend(self.doc.nodes[id].children.iter().rev().copied());
+                descendants.extend(self.doc.nodes[id].children.iter().rev().copied());
             }
         }
         for (select, option) in selected {

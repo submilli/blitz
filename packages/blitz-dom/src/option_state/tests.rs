@@ -186,3 +186,24 @@ fn dom_select_values_match_exact_utf16_and_only_the_first_option() {
         .set_select_value_dom(select, &DomString::from_utf16(vec![0xd801]));
     assert!(doc.selected_options(select).is_empty());
 }
+
+#[test]
+fn inserted_options_follow_tree_order_across_roots_and_descendants() {
+    let mut doc = BaseDocument::new(Default::default());
+    let select = element(&mut doc, "select");
+    let group = element(&mut doc, "optgroup");
+    let nested = element(&mut doc, "option");
+    let last = element(&mut doc, "option");
+    doc.mutate().append_children(group, &[nested]);
+    doc.mutate().set_option_selectedness(nested, true);
+    doc.mutate().set_option_selectedness(last, true);
+    doc.mutate().append_children(select, &[group, last]);
+    assert_eq!(doc.selected_options(select), [last]);
+    assert_eq!(doc.nodes[nested].select_owner, Some(select));
+
+    doc.mutate().remove_node(group);
+    assert_eq!(doc.nodes[nested].select_owner, None);
+    doc.mutate().set_option_selectedness(nested, true);
+    doc.mutate().insert_nodes_before(last, &[group]);
+    assert_eq!(doc.selected_options(select), [nested]);
+}
