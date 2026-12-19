@@ -333,8 +333,9 @@ pub struct BaseDocument {
     /// Load state (abort controller and in-flight request id) for each
     /// `<iframe>` element whose sub-document is loaded automatically
     pub(crate) iframe_loads: HashMap<NodeId, crate::iframe::IframeLoad>,
-    /// Set of changed nodes for updating the accessibility tree
-    pub(crate) changed_nodes: HashSet<NodeId>,
+    /// Every live node except these implicit template documents is marked
+    /// changed on creation. Store the exceptions to avoid indexing every node.
+    pub(crate) inert_documents: HashSet<NodeId>,
     /// Bumped whenever a `DocumentMutator` is dropped (i.e. after any batch of
     /// tree or attribute changes). Lets embedders cache derived data such as
     /// live collections.
@@ -581,7 +582,7 @@ impl BaseDocument {
             #[cfg(feature = "custom-widget")]
             pending_resource_deallocations: Vec::new(),
 
-            changed_nodes: HashSet::new(),
+            inert_documents: HashSet::new(),
 
             dom_generation: 0,
             dirty_base_documents: HashSet::new(),
@@ -1063,10 +1064,9 @@ impl BaseDocument {
             });
             self.nodes[id].template_document = Some(inert);
             self.nodes[inert].template_document = Some(inert);
+            self.inert_documents.insert(inert);
         }
 
-        // Mark the new node as changed.
-        self.changed_nodes.insert(id);
         id
     }
 
@@ -1079,8 +1079,8 @@ impl BaseDocument {
         #[cfg(feature = "svg")]
         self.forget_fe_image(node_id);
         self.clear_interaction_state_for_removed_node(node_id);
-        self.changed_nodes.remove(&node_id);
         if let Some(node) = self.nodes.get(node_id) {
+            self.inert_documents.remove(&node.id);
             let opaque = style::dom::TNode::opaque(&node);
             self.snapshots.remove(&opaque);
             // Drop all pointer-keyed state before its identity allocation can be reused.
@@ -1174,9 +1174,10 @@ impl BaseDocument {
         self.scrollbar_activity.remove(&node_id);
     }
 
-    /// Whether the document has been mutated
+    /// Returns true when only implicit template documents or no nodes remain.
+    /// A live document root makes this false.
     pub fn has_changes(&self) -> bool {
-        self.changed_nodes.is_empty()
+        self.nodes.len() == self.inert_documents.len()
     }
 
     pub fn create_text_node(&mut self, text: impl Into<crate::DomString>) -> NodeId {

@@ -49,7 +49,7 @@ impl BaseDocument {
             ids.retain(|id| live.contains(id));
             !ids.is_empty()
         });
-        self.changed_nodes.retain(|id| live.contains(id));
+        self.inert_documents.retain(|id| live.contains(id));
         self.shadow_hosts.retain(|id| live.contains(id));
         self.scrollbar_activity.retain(|id, _| live.contains(id));
         self.snapshots.retain(|node, _| {

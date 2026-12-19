@@ -39,7 +39,7 @@ fn sweep_recomputes_pending_roots_and_prunes_listener_and_index_entries() {
     let live = element(&mut doc, "input");
     doc.nodes_to_id.insert("old".into(), HashSet::from([dead]));
     doc.scrollbar_activity.insert(dead, 0.0);
-    doc.changed_nodes.insert(dead);
+    assert_eq!(doc.node_count() - doc.inert_documents.len(), 3);
     let target = EventTargetId::Node(dead);
     doc.event_listeners
         .add(target, "x", 1, ListenerOptions::default());
@@ -54,7 +54,7 @@ fn sweep_recomputes_pending_roots_and_prunes_listener_and_index_entries() {
     assert!(doc.event_listeners.listeners(target, "x").is_empty());
     assert!(doc.nodes_to_id.is_empty());
     assert!(doc.scrollbar_activity.is_empty());
-    assert!(!doc.changed_nodes.contains(&dead));
+    assert_eq!(doc.node_count() - doc.inert_documents.len(), 2);
 }
 
 #[test]
@@ -332,4 +332,27 @@ fn sweep_keeps_only_live_style_identities_across_slot_reuse() {
         assert!(!doc.nodes.contains_key(removed));
         assert_eq!(doc.nodes.node_for_style_identity(live.id()), Some(html));
     }
+}
+
+#[test]
+fn change_tracking_excludes_only_live_implicit_documents() {
+    let mut doc = BaseDocument::new(DocumentConfig::default());
+    let root = doc.root_node_id;
+    let inert = doc.nodes[root].template_document.unwrap();
+    let extra = doc.create_node(crate::NodeData::Document(Box::default()));
+    let extra_inert = doc.nodes[extra].template_document.unwrap();
+    assert_eq!(doc.inert_documents, HashSet::from([inert, extra_inert]));
+    let dead = doc.reclaim_detached_nodes(&[]);
+    assert!(dead.contains(&extra));
+    assert!(dead.contains(&extra_inert));
+    assert_eq!(doc.inert_documents, HashSet::from([inert]));
+    assert!(!doc.has_changes());
+
+    doc.remove_node_from_tree(root);
+    assert!(doc.has_changes());
+    doc.remove_node_from_tree(inert);
+    assert!(doc.inert_documents.is_empty());
+    let replacement = doc.create_text_node("replacement");
+    assert_ne!(replacement, inert);
+    assert!(!doc.has_changes());
 }

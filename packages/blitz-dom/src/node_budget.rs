@@ -208,6 +208,7 @@ mod tests {
             ..DocumentConfig::default()
         });
         assert_eq!(document.node_limit(), 1);
+        assert!(!document.has_changes());
         assert_eq!(document.check_node_allocation(0), Ok(()));
         assert_eq!(document.check_node_allocation(1), Err(NodeBudgetExceeded));
         assert_eq!(
@@ -226,7 +227,7 @@ mod tests {
             let text = document.mutate().try_create_text_node("temporary").unwrap();
             document.mutate().remove_and_drop_node(text);
             assert_eq!(document.node_count(), 2);
-            assert_eq!(document.changed_nodes.len(), 1);
+            assert_eq!(document.node_count() - document.inert_documents.len(), 1);
         }
     }
 
