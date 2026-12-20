@@ -392,3 +392,42 @@ fn same_parent_move_uses_the_anchor_offset_after_removal() {
         &[middle, text, last]
     );
 }
+
+#[test]
+fn connected_text_replacement_detaches_the_old_node_and_moves_boundaries() {
+    let mut doc = BaseDocument::new(DocumentConfig::default());
+    let root = doc.root_node().id;
+    let parent = doc
+        .mutate()
+        .try_create_element(
+            crate::QualName::new(None, markup5ever::ns!(html), "p".into()),
+            Vec::new(),
+        )
+        .unwrap();
+    doc.mutate().append_children(root, &[parent]);
+    doc.mutate().try_set_text_content(parent, "same").unwrap();
+    let old = doc.get_node(parent).unwrap().children[0];
+    assert!(doc.get_node(old).unwrap().flags.is_in_document());
+
+    let points = Rc::new(Points::default());
+    doc.set_tree_observer(points.clone());
+    doc.set_mutation_recording(true);
+    *points.0.borrow_mut() = vec![point(old, 3), point(parent, 1)];
+    doc.mutate().try_set_text_content(parent, "same").unwrap();
+    let fresh = doc.get_node(parent).unwrap().children[0];
+    assert_ne!(fresh, old);
+    assert!(!doc.get_node(old).unwrap().flags.is_in_document());
+    assert!(doc.get_node(fresh).unwrap().flags.is_in_document());
+    assert_eq!(*points.0.borrow(), [point(parent, 0); 2]);
+    assert_eq!(*points.1.borrow(), [old]);
+    assert_eq!(
+        doc.take_mutation_records(),
+        [crate::mutations::MutationRecord::ChildList {
+            target: parent,
+            removed: vec![old],
+            added: vec![fresh],
+            previous_sibling: None,
+            next_sibling: None,
+        }]
+    );
+}

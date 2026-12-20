@@ -1470,6 +1470,14 @@ impl<'doc> DocumentMutator<'doc> {
     }
 
     fn process_added_subtree(&mut self, node_id: NodeId) {
+        let root = &mut self.doc.nodes[node_id];
+        if root.is_text_node() && root.children.is_empty() {
+            // Text cannot host a shadow tree or need element connection steps.
+            root.flags.set(NodeFlags::IS_IN_DOCUMENT, true);
+            root.insert_damage(ALL_DAMAGE);
+            self.flush_eager_ops();
+            return;
+        }
         self.rescope_document_ids(node_id);
         self.doc
             .iter_shadow_including_subtree_mut(node_id, |node_id, doc| {
