@@ -345,3 +345,50 @@ fn replace_all_preserves_range_and_record_order_across_child_counts() {
     doc.mutate().replace_all(parent, None);
     assert!(doc.take_mutation_records().is_empty());
 }
+
+#[test]
+fn replacing_an_indexed_last_child_clears_its_position() {
+    let (mut doc, points, parent, text) = setup();
+    let mut m = doc.mutate();
+    let siblings: Vec<_> = (0..1024).map(|_| m.create_text_node("sibling")).collect();
+    let last = m.create_text_node("last");
+    m.append_children(parent, &siblings);
+    m.append_children(parent, &[last]);
+    m.remove_child(parent, text).unwrap();
+    for sibling in siblings {
+        m.remove_child(parent, sibling).unwrap();
+    }
+    drop(m);
+
+    *points.0.borrow_mut() = vec![point(last, 1), point(parent, 1)];
+    doc.mutate().replace_all(parent, Some(text));
+    assert_eq!(*points.0.borrow(), [point(parent, 0); 2]);
+    assert_eq!(doc.get_node(last).unwrap().parent, None);
+    assert_eq!(doc.character_data(last), Some("last"));
+    let children = &doc.get_node(parent).unwrap().children;
+    assert_eq!(children.position(last), None);
+    assert_eq!(children.position(text), Some(0));
+
+    doc.mutate().append_children(parent, &[last]);
+    let children = &doc.get_node(parent).unwrap().children;
+    assert_eq!(children.position(text), Some(0));
+    assert_eq!(children.position(last), Some(1));
+}
+
+#[test]
+fn same_parent_move_uses_the_anchor_offset_after_removal() {
+    let (mut doc, points, parent, text) = setup();
+    let mut m = doc.mutate();
+    let middle = m.create_text_node("middle");
+    let last = m.create_text_node("last");
+    m.append_children(parent, &[middle, last]);
+    drop(m);
+
+    *points.0.borrow_mut() = vec![point(parent, 2), point(parent, 3)];
+    doc.mutate().insert_nodes_before(last, &[text]);
+    assert_eq!(*points.0.borrow(), [point(parent, 1), point(parent, 3)]);
+    assert_eq!(
+        doc.get_node(parent).unwrap().children.as_slice(),
+        &[middle, text, last]
+    );
+}

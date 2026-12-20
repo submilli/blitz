@@ -918,17 +918,23 @@ impl DocumentMutator<'_> {
     /// It records no mutations: its caller,
     /// `replace_all`, records one for the whole replacement.
     pub(crate) fn detach_children(&mut self, parent_id: NodeId) {
-        let children =
-            smallvec::SmallVec::<[NodeId; 1]>::from_slice(&self.doc.nodes[parent_id].children);
+        let children = self.doc.nodes[parent_id].children.as_slice();
         if children.is_empty() {
             return;
         }
         let notify_disconnect = self.observes_disconnect(parent_id);
-        for child_id in children {
-            self.unlink(child_id, notify_disconnect);
-            self.doc.nodes[parent_id].children.remove_id(child_id);
+        if let &[child] = children {
+            self.unlink(child, notify_disconnect);
+            // Removing the key avoids clearing a formerly wide index by capacity.
+            self.doc.nodes[parent_id].children.remove_id(child);
+        } else {
+            let snapshot = children.to_vec();
+            for child in snapshot {
+                self.unlink(child, notify_disconnect);
+                self.doc.nodes[parent_id].children.remove_id(child);
+            }
+            self.doc.nodes[parent_id].children.clear();
         }
-        self.doc.nodes[parent_id].children.clear();
         self.detached_from(parent_id);
     }
 
@@ -1151,16 +1157,18 @@ impl DocumentMutator<'_> {
             new_parent.mark_ancestors_dirty();
         }
 
-        if let Some(anchor) = anchor {
+        // A same-parent move can shift the anchor during detachment.
+        let index = if let Some(anchor) = anchor {
             let index = new_parent.index_of_child(anchor).unwrap();
             new_parent.children.insert_slice(index, child_ids);
+            index
         } else {
+            let index = new_parent.children.len();
             new_parent.children.extend_from_slice(child_ids);
-        }
+            index
+        };
 
-        if let Some(&first) = child_ids.first()
-            && let Some(index) = self.doc.nodes[parent_id].children.position(first)
-        {
+        if !child_ids.is_empty() {
             self.doc
                 .notify_range_mutation(crate::ranges::RangeMutation::Insert {
                     parent: parent_id,

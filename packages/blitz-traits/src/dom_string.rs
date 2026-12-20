@@ -188,7 +188,11 @@ impl PartialEq for DomString {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (Repr::Utf8(a), Repr::Utf8(b)) => a == b,
-            _ => self.to_utf16() == other.to_utf16(),
+            (Repr::Utf16 { units: a, .. }, Repr::Utf16 { units: b, .. }) => a == b,
+            (Repr::Utf8(text), Repr::Utf16 { units, .. })
+            | (Repr::Utf16 { units, .. }, Repr::Utf8(text)) => {
+                text.encode_utf16().eq(units.iter().copied())
+            }
         }
     }
 }
@@ -255,6 +259,27 @@ mod tests {
             DomString::from_utf16(vec![0xD83D, 0xDE00]),
             DomString::from("😀")
         );
+    }
+
+    #[test]
+    fn mixed_equality_matches_exact_units_in_both_directions() {
+        for text in ["", "out", "out\0", "é😀", "�"] {
+            let utf8 = DomString::from(text);
+            for units in [
+                vec![],
+                vec![0xD800],
+                vec![0xDC00],
+                vec![0xFFFD],
+                "out".encode_utf16().collect(),
+                "out\0".encode_utf16().collect(),
+                "é😀".encode_utf16().collect(),
+            ] {
+                let expected = text.encode_utf16().collect::<Vec<_>>() == units;
+                let utf16 = DomString::from_utf16(units);
+                assert_eq!(utf8 == utf16, expected);
+                assert_eq!(utf16 == utf8, expected);
+            }
+        }
     }
 
     #[test]
