@@ -36,8 +36,13 @@ impl BaseDocument {
     }
 
     pub(crate) fn notify_inserted(&mut self, node: NodeId) {
-        self.base_subtree_inserted(node);
-        self.capture_frame_bases(node);
+        // Only elements can be bases, frames or shadow hosts. Non-element
+        // containers can still have element descendants.
+        let root = &self.nodes[node];
+        if root.element_data().is_some() || !root.children.is_empty() {
+            self.base_subtree_inserted(node);
+            self.capture_frame_bases(node);
+        }
         if let Some(observer) = &self.tree_observer {
             observer.inserted(self, node);
         }

@@ -433,3 +433,38 @@ fn bounded_base_clone_admits_before_copying_frozen_or_fallback_url() {
         "https://short.test/"
     );
 }
+
+#[test]
+fn leaf_insertions_notify_observers_and_shadow_hosts_capture_frame_bases() {
+    use crate::{shadow::ShadowRootInit, tree_notifications::TreeObserver};
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Default)]
+    struct LastInsertion(Cell<Option<NodeId>>);
+    impl TreeObserver for LastInsertion {
+        fn removing(&self, _: &BaseDocument, _: NodeId) {}
+        fn inserted(&self, _: &BaseDocument, node: NodeId) {
+            self.0.set(Some(node));
+        }
+    }
+
+    let (mut doc, body) = document();
+    let observer = Rc::new(LastInsertion::default());
+    doc.set_tree_observer(observer.clone());
+    let mut m = doc.mutate();
+    base(&mut m, body, "assets/");
+    let text = m.create_text_node("status");
+    m.pre_insert(text, body, None).unwrap();
+    assert_eq!(observer.0.get(), Some(text));
+
+    let host = m.create_element(QualName::new(None, ns!(html), "div".into()), vec![]);
+    let shadow = m.attach_shadow(host, ShadowRootInit::default()).unwrap();
+    let frame = m.create_element(QualName::new(None, ns!(html), "iframe".into()), vec![]);
+    m.pre_insert(frame, shadow, None).unwrap();
+    m.pre_insert(host, body, None).unwrap();
+    drop(m);
+    assert_eq!(
+        doc.initial_frame_base_url(frame).unwrap().as_str(),
+        "https://owner.test/old/assets/"
+    );
+}

@@ -165,7 +165,9 @@ mod tests {
         m.pre_insert(child, active, None).unwrap();
         assert!(!m.doc.nodes[child].flags.is_in_document());
 
+        assert!(m.doc.initial_frame_base_url(child).is_none());
         m.activate_document_node(active);
+        assert!(m.doc.initial_frame_base_url(child).is_some());
         assert!(m.doc.nodes[active].flags.is_in_document());
         assert!(m.doc.nodes[child].flags.is_in_document());
         assert!(!m.doc.nodes[inert].flags.is_in_document());
