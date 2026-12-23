@@ -537,7 +537,7 @@ impl DocumentMutator<'_> {
         if name.ns == markup5ever::ns!()
             && name.local == local_name!("id")
             && node_is_in_document
-            && self.doc.tree_root(node_id) == self.doc.root_node().id
+            && self.doc.containing_shadow_root(node_id).is_none()
         {
             if let Some(old_id) = self.doc.nodes[node_id]
                 .element_data()

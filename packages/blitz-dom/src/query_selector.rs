@@ -20,7 +20,12 @@ impl BaseDocument {
         let candidates = self.nodes_to_id.get(id)?;
         match candidates.len() {
             0 => None,
-            1 => candidates.iter().next().copied(),
+            // Active frames share the index. The singleton shortcut must
+            // enforce the same document scope as first_in_tree_order.
+            1 => {
+                let id = *candidates.iter().next()?;
+                (self.get_node(id)?.owner_document == self.root_node_id).then_some(id)
+            }
             _ => self.first_in_tree_order(candidates),
         }
     }

@@ -201,7 +201,7 @@ impl Builder<'_> {
             builder.set_label(name);
         }
         let description = attr("aria-describedby")
-            .map(|ids| self.text_of_ids(&ids))
+            .map(|ids| self.text_of_ids(node, &ids))
             .filter(|d| !d.is_empty());
         if let Some(description) = description {
             builder.set_description(description);
@@ -349,7 +349,7 @@ impl Builder<'_> {
         let attr = |name: &str| self.attribute(element, name);
         let non_empty = |s: String| Some(normalize(&s)).filter(|s| !s.is_empty());
         if let Some(name) = attr("aria-labelledby")
-            .map(|ids| self.text_of_ids(&ids))
+            .map(|ids| self.text_of_ids(node, &ids))
             .and_then(non_empty)
         {
             return Some(name);
@@ -398,15 +398,35 @@ impl Builder<'_> {
         fallback.and_then(non_empty)
     }
 
+    fn referenced_element(&self, node: &BlitzDomNode, id: &str) -> Option<crate::NodeId> {
+        let root = self.tree_root(node.id);
+        if root == self.root_node().id {
+            return self.get_element_by_id(id);
+        }
+
+        // Callers reserve node_count for traversal. Outside the indexed
+        // document, also charge each attribute scan and its source bytes.
+        for candidate in crate::traversal::TreeTraverser::new_with_root(self.document, root) {
+            let node = &self.nodes[candidate];
+            if !self.admit_node(node) {
+                return None;
+            }
+            if node.attr(local_name!("id")) == Some(id) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
     /// Text of the elements with these (space-separated) ids.
-    fn text_of_ids(&self, ids: &str) -> String {
+    fn text_of_ids(&self, node: &BlitzDomNode, ids: &str) -> String {
         let parts: Vec<String> = ids
             .split_whitespace()
             .filter_map(|id| {
                 if !self.budget.work(self.node_count()) {
                     return None;
                 }
-                self.get_element_by_id(id)
+                self.referenced_element(node, id)
             })
             .map(|id| {
                 let mut text = String::new();
@@ -427,10 +447,10 @@ impl Builder<'_> {
                 if !self.budget.work(self.node_count()) {
                     return Vec::new();
                 }
-                valid |= self.get_element_by_id(id).is_some();
+                valid |= self.referenced_element(node, id).is_some();
             }
             if valid {
-                return vec![normalize(&self.text_of_ids(&ids))];
+                return vec![normalize(&self.text_of_ids(node, &ids))];
             }
         }
         if let Some(label) = self

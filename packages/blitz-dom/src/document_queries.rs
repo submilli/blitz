@@ -94,6 +94,46 @@ mod tests {
     }
 
     #[test]
+    fn secondary_document_renames_release_index_entries() {
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let other = doc.mutate().create_document_node();
+        doc.mutate().activate_document_node(other);
+        let child = element(&mut doc, "old".into());
+        doc.mutate().pre_insert(child, other, None).unwrap();
+        doc.mutate()
+            .set_attribute(child, QualName::new(None, ns!(), "id".into()), "new");
+        assert!(!doc.nodes_to_id.contains_key("old"));
+        assert!(doc.nodes_to_id["new"].contains(&child));
+        assert_eq!(doc.get_element_by_id("new"), None);
+        assert_eq!(doc.get_fragment_target("new"), None);
+        assert_eq!(doc.get_element_by_id_in(other, &"new".into()), Some(child));
+        assert_eq!(
+            doc.get_element_by_id_in(doc.root_node().id, &"new".into()),
+            None
+        );
+        doc.mutate().remove_child(other, child).unwrap();
+        assert!(!doc.nodes_to_id.contains_key("new"));
+    }
+
+    #[test]
+    fn primary_lookup_excludes_active_secondary_document_ids() {
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let root = doc.root_node().id;
+        let other = doc.mutate().create_document_node();
+        doc.mutate().activate_document_node(other);
+        let key: DomString = "moved".into();
+        let child = element(&mut doc, key.clone());
+        doc.mutate().pre_insert(child, root, None).unwrap();
+        assert_eq!(doc.get_element_by_id_in(root, &key), Some(child));
+        doc.mutate().pre_insert(child, other, None).unwrap();
+        assert_eq!(doc.get_element_by_id_in(other, &key), Some(child));
+        assert_eq!(doc.get_element_by_id_in(root, &key), None);
+        doc.mutate().pre_insert(child, root, None).unwrap();
+        assert_eq!(doc.get_element_by_id_in(root, &key), Some(child));
+        assert_eq!(doc.get_element_by_id_in(other, &key), None);
+    }
+
+    #[test]
     fn id_lookup_uses_exact_code_units_despite_scalar_index_collisions() {
         let mut doc = BaseDocument::new(DocumentConfig::default());
         let root = doc.root_node().id;

@@ -167,3 +167,59 @@ fn shadow_label_association_uses_the_same_admitted_tree() {
             .is_err()
     );
 }
+
+#[test]
+fn frame_label_references_follow_the_subject_tree() {
+    let mut doc = document();
+    let other = doc.mutate().create_document_node();
+    doc.mutate().activate_document_node(other);
+    let name = append(&mut doc, "span", "Frame");
+    let input = append(&mut doc, "input", "");
+    doc.mutate().append_children(other, &[name]);
+    doc.mutate()
+        .set_attribute(name, QualName::new(None, ns!(), "id".into()), "n");
+    doc.mutate().set_attribute(
+        input,
+        QualName::new(None, ns!(), "aria-labelledby".into()),
+        "n",
+    );
+    let labels = |doc: &BaseDocument| {
+        doc.try_accessibility_labels(input, &AccessibilityBudget::new(100_000, 100_000))
+            .unwrap()
+    };
+    assert!(labels(&doc).is_empty());
+    doc.mutate().append_children(other, &[input]);
+    assert_eq!(labels(&doc), ["Frame"]);
+}
+
+#[test]
+fn frame_reference_misses_admit_attributes_before_scanning() {
+    let mut doc = document();
+    let other = doc.mutate().create_document_node();
+    doc.mutate().activate_document_node(other);
+    let sibling = append(&mut doc, "span", "");
+    let subject = append(&mut doc, "div", "");
+    doc.mutate().append_children(other, &[sibling, subject]);
+    for i in 0..64 {
+        doc.mutate().set_attribute(
+            sibling,
+            QualName::new(None, ns!(), format!("data-{i}").into()),
+            "x",
+        );
+    }
+    doc.mutate().set_attribute(
+        subject,
+        QualName::new(None, ns!(), "aria-label".into()),
+        "fallback",
+    );
+    let mut lookup = |count| {
+        doc.mutate().set_attribute(
+            subject,
+            QualName::new(None, ns!(), "aria-labelledby".into()),
+            "missing ".repeat(count),
+        );
+        doc.try_accessibility_labels(subject, &AccessibilityBudget::new(4096, 100_000))
+    };
+    assert_eq!(lookup(1).unwrap(), ["fallback"]);
+    assert!(lookup(8).is_err());
+}
