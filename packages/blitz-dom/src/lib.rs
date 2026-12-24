@@ -34,6 +34,7 @@ pub const BULLET_FONT: &[u8] = include_bytes!("../assets/moz-bullet-font.otf");
 mod attribute_nodes;
 pub mod custom_elements;
 pub mod custom_internals;
+mod default_stylesheet;
 /// The DOM implementation.
 ///
 /// This is the primary entry point for this crate.

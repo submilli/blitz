@@ -16,9 +16,8 @@ use crate::traversal::TreeTraverser;
 use crate::url::DocumentUrl;
 use crate::util::ImageType;
 use crate::{
-    DEFAULT_CSS, DocumentConfig, DocumentMutator, DummyHtmlParserProvider, ElementData,
-    EventDriver, HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading,
-    TextNodeData,
+    DocumentConfig, DocumentMutator, DummyHtmlParserProvider, ElementData, EventDriver,
+    HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading, TextNodeData,
 };
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::{DomEvent, HitResult, UiEvent};
@@ -649,7 +648,7 @@ impl BaseDocument {
                     doc.add_user_agent_stylesheet(ss);
                 }
             }
-            None => doc.add_user_agent_stylesheet(DEFAULT_CSS),
+            None => doc.add_default_stylesheet(),
         }
 
         // Stylo data on the root node container is needed to render the node
