@@ -53,6 +53,9 @@ pub struct StreamingParser<A: DocAccess = SharedDocument> {
     /// They follow `written` again once the script that saved it returns.
     held: Vec<BufferQueue>,
     end_of_input: bool,
+    /// What the finished parser recorded in its last step
+    /// ([`Self::take_handler_elements`]).
+    handler_elements: Vec<NodeId>,
 }
 
 impl StreamingParser<SharedDocument> {
@@ -118,6 +121,7 @@ impl<A: DocAccess> StreamingParser<A> {
             written: BufferQueue::default(),
             held: Vec::new(),
             end_of_input: false,
+            handler_elements: Vec::new(),
         }
     }
 
@@ -189,10 +193,10 @@ impl<A: DocAccess> StreamingParser<A> {
     /// Elements the parser gave an `on*` attribute since the last call, which
     /// may need their event handlers activated.
     pub fn take_handler_elements(&mut self) -> Vec<NodeId> {
-        self.tokenizer
-            .as_ref()
-            .map(|tokenizer| tokenizer.sink.sink().take_handler_elements())
-            .unwrap_or_default()
+        if let Some(tokenizer) = &self.tokenizer {
+            return tokenizer.sink.sink().take_handler_elements();
+        }
+        std::mem::take(&mut self.handler_elements)
     }
 
     /// Append network input.
@@ -271,7 +275,9 @@ impl<A: DocAccess> StreamingParser<A> {
             .as_ref()
             .is_some_and(|tokenizer| tokenizer.sink.exhausted())
         {
-            self.tokenizer.take();
+            if let Some(tokenizer) = self.tokenizer.take() {
+                self.handler_elements = tokenizer.sink.sink().take_handler_elements();
+            }
             while self.input.pop_front().is_some() {}
             while self.written.pop_front().is_some() {}
             self.held.clear();
@@ -335,6 +341,7 @@ impl<A: DocAccess> StreamingParser<A> {
             // EOF can leave formatting/form handles in the tree builder. Release
             // all of them now, even when the finished parser itself is retained.
             tokenizer.end();
+            self.handler_elements = tokenizer.sink.sink().take_handler_elements();
         }
         ParseStep::Done
     }

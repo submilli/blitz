@@ -247,3 +247,16 @@ fn elements_with_handler_attributes_are_recorded() {
     assert!(matches!(parser.run(), ParseStep::Done));
     assert!(parser.take_handler_elements().is_empty());
 }
+
+/// The step that ends the document releases the tokenizer, but the elements it
+/// created still need their handlers.
+#[test]
+fn elements_of_the_last_step_are_recorded() {
+    let (doc, mut parser) = parse("<body onload=f()><p onclick=g()>a", &[]);
+    assert!(matches!(parser.run(), ParseStep::Done));
+    assert!(parser.is_finished());
+    let body = doc.borrow().query_selector("body").unwrap().unwrap();
+    let p = doc.borrow().query_selector("p").unwrap().unwrap();
+    assert_eq!(parser.take_handler_elements(), vec![body, p]);
+    assert!(parser.take_handler_elements().is_empty());
+}
