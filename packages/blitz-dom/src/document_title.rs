@@ -56,7 +56,8 @@ impl BaseDocument {
                 continue;
             };
             for unit in text.content.utf16_units() {
-                if matches!(unit, 9 | 10 | 12 | 13 | 32) {
+                // Chrome folds C0 controls except vertical tab, plus space and DEL.
+                if matches!(unit, 0..=10 | 12..=32 | 127) {
                     pending_space = !output.is_empty();
                     continue;
                 }

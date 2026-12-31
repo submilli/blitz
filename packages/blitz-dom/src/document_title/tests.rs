@@ -67,6 +67,22 @@ fn title_output_admits_normalized_units_and_preserves_split_surrogates() {
     assert_eq!(units(&doc, d, 4), Some(vec![0xd800, 0xdc00, 32, 0xdfff]));
 }
 #[test]
+fn title_collapses_chrome_controls_across_children_without_changing_text() {
+    let mut doc = document();
+    let d = html(&mut doc, Some("\0a\u{1f}"));
+    let title = doc.document_title_element(d).unwrap();
+    let first = doc.get_node(title).unwrap().children[0];
+    let second = doc.mutate().create_text_node("\u{7f}\0b\u{b}\u{80}\u{1}");
+    doc.mutate().append_children(title, &[second]);
+    assert_eq!(units(&doc, d, 4), None);
+    assert_eq!(units(&doc, d, 5), Some(vec![97, 32, 98, 11, 128]));
+    assert_eq!(
+        doc.character_data_dom(first),
+        Some(&DomString::from("\0a\u{1f}"))
+    );
+}
+
+#[test]
 fn title_setter_creates_in_head_and_preserves_inert_document_ownership() {
     let mut doc = document();
     let d = html(&mut doc, None);
