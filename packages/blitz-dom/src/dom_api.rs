@@ -424,7 +424,12 @@ impl BaseDocument {
     /// The name used for lookups by qualified name: lowercased for HTML
     /// elements, as the DOM requires in HTML documents.
     fn normalize_attribute_name(&self, id: NodeId, name: &str) -> String {
-        if self.is_html_element(id) {
+        if self.is_html_element(id)
+            && self
+                .document_metadata(self.node_document(id))
+                .document_type
+                .is_html()
+        {
             name.to_ascii_lowercase()
         } else {
             name.to_string()
@@ -440,6 +445,19 @@ impl BaseDocument {
             .attrs()
             .iter()
             .find(|attr| attribute_qualified_name(attr) == name)
+    }
+
+    /// Resolve the exact name before a setAttribute or toggleAttribute write,
+    /// so bindings can admit the mutation before changing the element.
+    /// https://dom.spec.whatwg.org/#dom-element-setattribute
+    pub fn attribute_name_for_set(&self, id: NodeId, name: &str) -> Result<QualName, DomError> {
+        if !is_valid_attribute_name(name) {
+            return Err(DomError::InvalidCharacter);
+        }
+        Ok(match self.attribute_by_name(id, name) {
+            Some(existing) => existing.name.clone(),
+            None => QualName::new(None, ns!(), self.normalize_attribute_name(id, name).into()),
+        })
     }
 
     /// HTML semantic attributes always belong to the empty namespace. Generic
@@ -675,17 +693,7 @@ impl DocumentMutator<'_> {
         name: &str,
         value: impl Into<crate::DomString>,
     ) -> Result<(), DomError> {
-        if !is_valid_attribute_name(name) {
-            return Err(DomError::InvalidCharacter);
-        }
-        let qual = match self.doc.attribute_by_name(id, name) {
-            Some(existing) => existing.name.clone(),
-            None => QualName::new(
-                None,
-                ns!(),
-                self.doc.normalize_attribute_name(id, name).into(),
-            ),
-        };
+        let qual = self.doc.attribute_name_for_set(id, name)?;
         self.set_attribute(id, qual, value);
         Ok(())
     }

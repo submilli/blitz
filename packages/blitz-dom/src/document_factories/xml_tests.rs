@@ -135,3 +135,36 @@ fn xml_factory_adopts_the_same_doctype_and_admits_its_exact_node_count() {
         assert_eq!(doc.node_count(), 2);
     }
 }
+
+#[test]
+fn xhtml_attribute_names_are_case_sensitive_in_xml_documents() {
+    let mut doc = document(5);
+    let xml = doc
+        .mutate()
+        .try_create_xml_document(ns!(html).as_ref(), "div", None)
+        .unwrap();
+    let root = doc.get_node(xml).unwrap().children[0];
+    doc.mutate()
+        .set_attribute_by_name(root, "nonce", "before")
+        .unwrap();
+    assert!(doc.attribute_by_name(root, "NONCE").is_none());
+    assert_eq!(
+        doc.attribute_name_for_set(root, "NONCE")
+            .unwrap()
+            .local
+            .as_ref(),
+        "NONCE"
+    );
+    doc.mutate()
+        .set_attribute_by_name(root, "NONCE", "after")
+        .unwrap();
+    assert_eq!(doc.attribute_names(root), ["nonce", "NONCE"]);
+    doc.mutate().remove_attribute_by_name(root, "NONCE");
+    assert_eq!(
+        doc.null_attribute(root, "nonce")
+            .unwrap()
+            .value
+            .as_str_lossy(),
+        "before"
+    );
+}
