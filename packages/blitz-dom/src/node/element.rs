@@ -295,6 +295,8 @@ impl DocumentData {
 /// [`Node`](super::Node).
 pub struct DocumentData {
     pub(crate) design_mode: bool,
+    /// Setter-created SVG title in a non-SVG document, even after removal.
+    pub(crate) svg_title_target: Option<NodeId>,
     pub metadata: crate::DocumentMetadata,
     pub(crate) base: crate::document_base::DocumentBase,
     pub stylo_element_data: StyloData,
@@ -335,6 +337,7 @@ impl DocumentData {
     pub fn new() -> Self {
         Self {
             design_mode: false,
+            svg_title_target: None,
             metadata: Default::default(),
             base: Default::default(),
             stylo_element_data: Default::default(),

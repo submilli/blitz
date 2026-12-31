@@ -93,6 +93,12 @@ impl BaseDocument {
             if id != node.owner_document && Some(node.owner_document) != rooted_owner {
                 graph.directed_edges.push((id, node.owner_document));
             }
+            if let crate::NodeData::Document(data) = &node.data
+                && let Some(title) = data.svg_title_target
+                && self.nodes.contains_key(title)
+            {
+                graph.directed_edges.push((id, title));
+            }
             if let Some(template) = node.template_document {
                 graph.directed_edges.push((id, template));
             }

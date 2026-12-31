@@ -234,3 +234,98 @@ fn html_div_root_preserves_the_existing_browser_head_lookup_behavior() {
     assert_eq!(doc.document_title_with_limit(d, 7), Some("created".into()));
     assert_eq!(doc.get_node(head).unwrap().children.len(), 1);
 }
+
+#[test]
+fn svg_setter_in_an_html_document_retains_its_own_target_until_document_collection() {
+    let mut doc = document();
+    let d = doc.mutate().create_document_node();
+    let root = element(&mut doc, "svg", true);
+    let manual = element(&mut doc, "title", true);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate().append_children(root, &[manual]);
+    doc.mutate()
+        .try_set_document_title(d, "first".into())
+        .unwrap();
+    let title = doc.get_node(root).unwrap().children[0];
+    assert_ne!(title, manual);
+    let old = doc.get_node(title).unwrap().children[0];
+    doc.mutate().remove_node(title);
+    doc.reclaim_detached_nodes(&[d]);
+    assert!(doc.get_node(old).is_some());
+
+    let other = html(&mut doc, None);
+    doc.mutate().set_node_document(title, other);
+    doc.mutate()
+        .try_set_document_title(d, "next".into())
+        .unwrap();
+    assert_eq!(doc.get_node(old).unwrap().parent, None);
+    assert_eq!(doc.get_node(title).unwrap().text_content(), "next");
+    assert_eq!(
+        doc.node_document(doc.get_node(title).unwrap().children[0]),
+        other
+    );
+    assert_eq!(doc.get_node(root).unwrap().children.as_slice(), &[manual]);
+    doc.reclaim_detached_nodes(&[other]);
+    assert!(doc.get_node(title).is_none());
+    assert!(doc.get_node(d).is_none());
+}
+
+#[test]
+fn svg_setter_without_registration_admits_both_nodes_before_remembering_the_target() {
+    let mut doc = BaseDocument::new(DocumentConfig {
+        node_limit: Some(7),
+        ..Default::default()
+    });
+    let d = doc.mutate().create_document_node();
+    let root = element(&mut doc, "svg", true);
+    let manual = element(&mut doc, "title", true);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate().append_children(root, &[manual]);
+    assert_eq!(doc.node_limit() - doc.node_count(), 1);
+    assert_eq!(
+        doc.mutate().try_set_document_title(d, "text".into()),
+        Err(NodeBudgetExceeded)
+    );
+    assert_eq!(doc.get_node(root).unwrap().children.as_slice(), &[manual]);
+    doc.mutate()
+        .try_set_document_title(d, DomString::default())
+        .unwrap();
+    let title = doc.get_node(root).unwrap().children[0];
+    assert_ne!(title, manual);
+    assert!(matches!(
+        doc.document_title_edit(d),
+        Some(DocumentTitleEdit::Existing(id)) if id == title
+    ));
+}
+
+#[test]
+fn svg_title_registration_follows_transfer_after_local_adoption() {
+    let mut doc = document();
+    let d = doc.mutate().create_document_node();
+    let root = element(&mut doc, "svg", true);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate()
+        .try_set_document_title(d, "first".into())
+        .unwrap();
+    let original = doc.get_node(root).unwrap().children[0];
+    doc.mutate().remove_node(original);
+    let other = html(&mut doc, None);
+    doc.mutate().set_node_document(original, other);
+    let moved = std::collections::HashMap::from([(original, NodeId::from_u64(42))]);
+    assert_eq!(
+        doc.take_moved_svg_titles(&moved),
+        vec![(d, moved[&original])]
+    );
+    assert!(doc.take_moved_svg_titles(&moved).is_empty());
+    doc.reclaim_detached_nodes(&[d, other]);
+    assert!(doc.get_node(original).is_none());
+
+    let returned = element(&mut doc, "title", true);
+    doc.restore_svg_title(d, returned);
+    doc.reclaim_detached_nodes(&[d]);
+    doc.mutate()
+        .try_set_document_title(d, "back".into())
+        .unwrap();
+    assert_eq!(doc.get_node(returned).unwrap().text_content(), "back");
+    assert!(doc.get_node(root).unwrap().children.is_empty());
+}

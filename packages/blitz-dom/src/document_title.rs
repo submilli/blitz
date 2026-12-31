@@ -39,6 +39,43 @@ impl BaseDocument {
         None
     }
 
+    /// On committed cross-arena adoption, hand the embedder the directed
+    /// registrations whose targets moved. The registering document can differ
+    /// from the current owner after a previous same-arena adoption.
+    pub fn take_moved_svg_titles(
+        &mut self,
+        moved: &std::collections::HashMap<NodeId, NodeId>,
+    ) -> Vec<(NodeId, NodeId)> {
+        let mut registrations = Vec::new();
+        if !moved
+            .keys()
+            .any(|&id| self.title_name_is(id, ns!(svg), "title"))
+        {
+            return registrations;
+        }
+        for (document, node) in self.nodes.iter_mut() {
+            if let crate::NodeData::Document(data) = &mut node.data
+                && let Some(title) = data.svg_title_target
+                && let Some(&destination) = moved.get(&title)
+            {
+                data.svg_title_target = None;
+                registrations.push((document, destination));
+            }
+        }
+        registrations
+    }
+
+    /// Restore a registration when the adopted title returns to this arena.
+    pub fn restore_svg_title(&mut self, document: NodeId, title: NodeId) {
+        if self.get_node(title).is_some()
+            && self.title_name_is(title, ns!(svg), "title")
+            && let Some(node) = self.nodes.get_mut(document)
+            && let crate::NodeData::Document(data) = &mut node.data
+        {
+            data.svg_title_target = Some(title);
+        }
+    }
+
     /// Admit the normalized output, including a pending collapsed space, before
     /// appending any code units. Ignored descendants never allocate text output.
     pub fn document_title_with_limit(
@@ -83,7 +120,20 @@ impl BaseDocument {
         if !svg && self.nodes[root].element_data()?.name.ns != ns!(html) {
             return None;
         }
-        if let Some(title) = self.document_title_element(document) {
+        // Only SVG documents register SVG title children on insertion or
+        // removal in Chrome. Other documents keep the setter-created target
+        // across root replacement, removal and same-arena adoption.
+        let target =
+            if svg && self.document_metadata(document).document_type != crate::DocumentType::Svg {
+                let crate::NodeData::Document(data) = &self.nodes[document].data else {
+                    return None;
+                };
+                data.svg_title_target
+                    .filter(|&id| self.get_node(id).is_some())
+            } else {
+                self.document_title_element(document)
+            };
+        if let Some(title) = target {
             return Some(DocumentTitleEdit::Existing(title));
         }
         // Preserve the shared head lookup, including Chrome's HTML div-root edge.
@@ -141,6 +191,9 @@ impl DocumentMutator<'_> {
                 name,
                 before,
             } => {
+                let remember = name.ns == ns!(svg)
+                    && self.doc.document_metadata(document).document_type
+                        != crate::DocumentType::Svg;
                 let id = self.create_element(name, Vec::new());
                 // A newly created title can always be inserted under the live
                 // selected element; the native plan contains no author input.
@@ -148,6 +201,11 @@ impl DocumentMutator<'_> {
                     self.insert_nodes_before(before, &[id]);
                 } else {
                     self.append_children(parent, &[id]);
+                }
+                if remember
+                    && let crate::NodeData::Document(data) = &mut self.doc.nodes[document].data
+                {
+                    data.svg_title_target = Some(id);
                 }
                 id
             }
