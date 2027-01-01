@@ -329,3 +329,106 @@ fn svg_title_registration_follows_transfer_after_local_adoption() {
     assert_eq!(doc.get_node(returned).unwrap().text_content(), "back");
     assert!(doc.get_node(root).unwrap().children.is_empty());
 }
+
+#[test]
+fn mixed_title_registration_observes_batch_order_and_html_text_changes() {
+    let mut doc = document();
+    let d = doc.mutate().create_document_node();
+    let root = element(&mut doc, "svg", true);
+    let s = element(&mut doc, "title", true);
+    let h = element(&mut doc, "title", false);
+    let text = doc.mutate().create_text_node("before");
+    doc.mutate().append_children(h, &[text]);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate().append_children(root, &[h, s]);
+    assert!(matches!(
+        doc.document_title_edit(d),
+        Some(DocumentTitleEdit::Create { .. })
+    ));
+    doc.mutate().set_character_data(text, "after");
+    assert!(matches!(doc.document_title_edit(d), Some(DocumentTitleEdit::Existing(id)) if id == s));
+    doc.mutate().remove_node(s);
+    doc.mutate()
+        .try_set_document_title(d, "detached".into())
+        .unwrap();
+    assert_eq!(doc.get_node(s).unwrap().text_content(), "detached");
+    doc.mutate().remove_node(text);
+    assert!(matches!(
+        doc.document_title_edit(d),
+        Some(DocumentTitleEdit::Create { .. })
+    ));
+    doc.mutate().append_children(root, &[s, h]);
+    assert!(matches!(doc.document_title_edit(d), Some(DocumentTitleEdit::Existing(id)) if id == s));
+}
+
+#[test]
+fn mixed_title_notification_supersedes_a_transferred_target_even_if_it_returns() {
+    let mut doc = document();
+    let d = doc.mutate().create_document_node();
+    let root = element(&mut doc, "svg", true);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate()
+        .try_set_document_title(d, "first".into())
+        .unwrap();
+    let original = doc.get_node(root).unwrap().children[0];
+    doc.mutate().remove_node(original);
+    let moved = std::collections::HashMap::from([(original, NodeId::from_u64(42))]);
+    doc.take_moved_svg_titles(&moved);
+    assert!(doc.has_foreign_svg_title(d));
+    let s = element(&mut doc, "title", true);
+    let h = element(&mut doc, "title", false);
+    let group = element(&mut doc, "g", true);
+    doc.mutate().append_children(group, &[h]);
+    doc.mutate().append_children(root, &[s, group]);
+    assert!(!doc.has_foreign_svg_title(d));
+    doc.restore_svg_title(d, original);
+    doc.mutate()
+        .try_set_document_title(d, "next".into())
+        .unwrap();
+    assert_eq!(doc.get_node(s).unwrap().text_content(), "next");
+    assert_eq!(doc.get_node(original).unwrap().text_content(), "first");
+}
+
+#[test]
+fn prepopulated_svg_root_keeps_its_html_title_until_the_next_notification() {
+    let mut doc = document();
+    let d = doc.mutate().create_document_node();
+    let root = element(&mut doc, "svg", true);
+    let s = element(&mut doc, "title", true);
+    let h = element(&mut doc, "title", false);
+    doc.mutate().set_text_content(s, "s");
+    doc.mutate().set_text_content(h, "h");
+    doc.mutate().append_children(root, &[s, h]);
+    doc.mutate().append_children(d, &[root]);
+    assert_eq!(doc.document_title_with_limit(d, 1), Some("h".into()));
+    assert!(doc.document_title_edit(d).is_none());
+    doc.mutate().set_text_content(h, "change");
+    assert!(matches!(doc.document_title_edit(d), Some(DocumentTitleEdit::Existing(id)) if id == s));
+    doc.mutate().remove_node(root);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate().remove_node(h);
+    doc.reclaim_detached_nodes(&[d]);
+    assert_eq!(doc.document_title_with_limit(d, 0), Some("".into()));
+    assert!(matches!(
+        doc.document_title_edit(d),
+        Some(DocumentTitleEdit::Create { .. })
+    ));
+}
+
+#[test]
+fn moving_svg_title_out_of_html_title_notifies_before_insertion() {
+    let mut doc = document();
+    let d = doc.mutate().create_document_node();
+    let root = element(&mut doc, "svg", true);
+    let s = element(&mut doc, "title", true);
+    let h = element(&mut doc, "title", false);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate().append_children(root, &[h]);
+    doc.mutate().append_children(h, &[s]);
+    doc.mutate().append_children(root, &[s]);
+    doc.mutate()
+        .try_set_document_title(d, "fresh".into())
+        .unwrap();
+    assert_eq!(doc.get_node(root).unwrap().children.len(), 3);
+    assert!(doc.get_node(s).unwrap().children.is_empty());
+}

@@ -942,6 +942,7 @@ impl DocumentMutator<'_> {
         }
         if let Some(parent) = self.doc.nodes[id].parent {
             self.textarea_children_changed(parent);
+            self.title_children_changed(parent);
         }
     }
 

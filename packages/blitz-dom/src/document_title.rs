@@ -13,7 +13,27 @@ pub enum DocumentTitleEdit {
     },
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) enum SvgTitleTarget {
+    #[default]
+    None,
+    Local(NodeId),
+    Foreign,
+    // A pre-populated root notifies its HTML title before Chrome switches
+    // document-element selection to SVG. SVG writes then have no SVG target.
+    HtmlAtInsertion(NodeId),
+}
+
 impl BaseDocument {
+    /// A later HTML title notification can invalidate a foreign registration
+    /// before its target returns or the embedder next builds its GC graph.
+    pub fn has_foreign_svg_title(&self, document: NodeId) -> bool {
+        self.get_node(document).is_some_and(|node| {
+            matches!(&node.data, crate::NodeData::Document(data)
+                if matches!(data.svg_title_target, SvgTitleTarget::Foreign))
+        })
+    }
+
     /// The appropriate title element, including SVG's direct-child rule.
     pub fn document_title_element(&self, document: NodeId) -> Option<NodeId> {
         let root = self.document_title_root(document)?;
@@ -24,7 +44,14 @@ impl BaseDocument {
                 .copied()
                 .find(|&id| self.title_name_is(id, ns!(svg), "title"));
         }
-        let mut work = self.nodes[document]
+        self.first_html_title(document)
+    }
+
+    fn first_html_title(&self, root: NodeId) -> Option<NodeId> {
+        if self.title_name_is(root, ns!(html), "title") {
+            return Some(root);
+        }
+        let mut work = self.nodes[root]
             .children
             .iter()
             .rev()
@@ -55,10 +82,10 @@ impl BaseDocument {
         }
         for (document, node) in self.nodes.iter_mut() {
             if let crate::NodeData::Document(data) = &mut node.data
-                && let Some(title) = data.svg_title_target
+                && let SvgTitleTarget::Local(title) = data.svg_title_target
                 && let Some(&destination) = moved.get(&title)
             {
-                data.svg_title_target = None;
+                data.svg_title_target = SvgTitleTarget::Foreign;
                 registrations.push((document, destination));
             }
         }
@@ -67,13 +94,24 @@ impl BaseDocument {
 
     /// Restore a registration when the adopted title returns to this arena.
     pub fn restore_svg_title(&mut self, document: NodeId, title: NodeId) {
-        if self.get_node(title).is_some()
+        if self.has_foreign_svg_title(document)
+            && self.get_node(title).is_some()
             && self.title_name_is(title, ns!(svg), "title")
             && let Some(node) = self.nodes.get_mut(document)
             && let crate::NodeData::Document(data) = &mut node.data
         {
-            data.svg_title_target = Some(title);
+            data.svg_title_target = SvgTitleTarget::Local(title);
         }
+    }
+
+    fn title_for_read(&self, document: NodeId) -> Option<NodeId> {
+        if let crate::NodeData::Document(data) = &self.get_node(document)?.data
+            && let SvgTitleTarget::HtmlAtInsertion(id) = data.svg_title_target
+            && self.title_name_is(self.document_title_root(document)?, ns!(svg), "svg")
+        {
+            return (self.tree_root(id) == document).then_some(id);
+        }
+        self.document_title_element(document)
     }
 
     /// Admit the normalized output, including a pending collapsed space, before
@@ -83,7 +121,7 @@ impl BaseDocument {
         document: NodeId,
         max_units: usize,
     ) -> Option<DomString> {
-        let Some(title) = self.document_title_element(document) else {
+        let Some(title) = self.title_for_read(document) else {
             return Some(DomString::default());
         };
         let mut output = Vec::new();
@@ -121,15 +159,22 @@ impl BaseDocument {
             return None;
         }
         // Only SVG documents register SVG title children on insertion or
-        // removal in Chrome. Other documents keep the setter-created target
+        // removal in Chrome. Other documents keep the registered target
         // across root replacement, removal and same-arena adoption.
         let target =
             if svg && self.document_metadata(document).document_type != crate::DocumentType::Svg {
                 let crate::NodeData::Document(data) = &self.nodes[document].data else {
                     return None;
                 };
-                data.svg_title_target
-                    .filter(|&id| self.get_node(id).is_some())
+                match data.svg_title_target {
+                    SvgTitleTarget::Local(id) => self.get_node(id).map(|_| id),
+                    SvgTitleTarget::HtmlAtInsertion(id) if self.tree_root(id) == document => {
+                        return None;
+                    }
+                    SvgTitleTarget::HtmlAtInsertion(_)
+                    | SvgTitleTarget::None
+                    | SvgTitleTarget::Foreign => None,
+                }
             } else {
                 self.document_title_element(document)
             };
@@ -170,6 +215,62 @@ impl BaseDocument {
 }
 
 impl DocumentMutator<'_> {
+    pub(crate) fn title_children_changed(&mut self, parent: NodeId) {
+        if self.doc.title_name_is(parent, ns!(html), "title") {
+            self.register_mixed_title(parent, 0..0);
+        }
+    }
+
+    // Chrome processes insertion notifications in tree order. Blitz splices
+    // the entire batch first, so later siblings must be hidden when selecting
+    // the first direct SVG title at the last HTML title notification.
+    pub(crate) fn title_nodes_inserted(&mut self, parent: NodeId, added: &[NodeId], index: usize) {
+        if self.doc.title_name_is(parent, ns!(html), "title") {
+            self.register_mixed_title(parent, 0..0);
+            return;
+        }
+        // Ignore unrelated insertions before scanning a potentially long
+        // document prologue or walking the parent chain.
+        let Some(last) = added
+            .iter()
+            .rposition(|&node| self.doc.first_html_title(node).is_some())
+        else {
+            return;
+        };
+        self.register_mixed_title(parent, index + last + 1..index + added.len());
+    }
+
+    fn register_mixed_title(&mut self, parent: NodeId, later_siblings: std::ops::Range<usize>) {
+        let document = self.doc.node_document(parent);
+        let Some(root) = self.doc.document_title_root(document) else {
+            return;
+        };
+        if !self.doc.title_name_is(root, ns!(svg), "svg")
+            || self.doc.document_metadata(document).document_type == crate::DocumentType::Svg
+            || self.doc.tree_root(parent) != document
+        {
+            return;
+        }
+        if parent == document {
+            if let Some(html) = self.doc.first_html_title(root)
+                && let crate::NodeData::Document(data) = &mut self.doc.nodes[document].data
+            {
+                data.svg_title_target = SvgTitleTarget::HtmlAtInsertion(html);
+            }
+            return;
+        }
+        let hidden = if parent == root { later_siblings } else { 0..0 };
+        let target = self.doc.nodes[root]
+            .children
+            .iter()
+            .enumerate()
+            .find(|(i, id)| !hidden.contains(i) && self.doc.title_name_is(**id, ns!(svg), "title"))
+            .map_or(SvgTitleTarget::None, |(_, &id)| SvgTitleTarget::Local(id));
+        if let crate::NodeData::Document(data) = &mut self.doc.nodes[document].data {
+            data.svg_title_target = target;
+        }
+    }
+
     /// Admit the entire title/text mutation before allocating or detaching nodes.
     /// The embedder separately admits retained payload. No parser or JS runs.
     pub fn try_set_document_title(
@@ -205,7 +306,7 @@ impl DocumentMutator<'_> {
                 if remember
                     && let crate::NodeData::Document(data) = &mut self.doc.nodes[document].data
                 {
-                    data.svg_title_target = Some(id);
+                    data.svg_title_target = SvgTitleTarget::Local(id);
                 }
                 id
             }

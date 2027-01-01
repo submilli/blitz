@@ -94,7 +94,7 @@ impl BaseDocument {
                 graph.directed_edges.push((id, node.owner_document));
             }
             if let crate::NodeData::Document(data) = &node.data
-                && let Some(title) = data.svg_title_target
+                && let crate::document_title::SvgTitleTarget::Local(title) = data.svg_title_target
                 && self.nodes.contains_key(title)
             {
                 graph.directed_edges.push((id, title));

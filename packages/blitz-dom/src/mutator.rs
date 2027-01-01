@@ -333,6 +333,7 @@ impl DocumentMutator<'_> {
         }
         if let Some(parent) = self.doc.nodes[node_id].parent {
             self.textarea_children_changed(parent);
+            self.title_children_changed(parent);
         }
     }
 
@@ -388,6 +389,7 @@ impl DocumentMutator<'_> {
                 self.maybe_record_node(parent_id);
                 if let Some(parent) = parent_id {
                     self.textarea_children_changed(parent);
+                    self.title_children_changed(parent);
                 }
                 Ok(())
             }
@@ -911,6 +913,7 @@ impl DocumentMutator<'_> {
         self.maybe_record_node(parent_id);
         self.selection_children_changed(parent_id);
         self.textarea_children_changed(parent_id);
+        self.title_children_changed(parent_id);
     }
 
     /// Detach every child without dropping it. Indexed removals preserve the
@@ -979,6 +982,7 @@ impl DocumentMutator<'_> {
             self.maybe_record_node(parent_id);
             self.selection_children_changed(parent_id);
             self.textarea_children_changed(parent_id);
+            self.title_children_changed(parent_id);
         }
 
         node
@@ -1012,6 +1016,7 @@ impl DocumentMutator<'_> {
         self.maybe_record_node(node_id);
         self.selection_children_changed(node_id);
         self.textarea_children_changed(node_id);
+        self.title_children_changed(node_id);
     }
 
     // Tree mutation methods
@@ -1141,6 +1146,12 @@ impl DocumentMutator<'_> {
                 .retain(|id| !children.contains(id));
         }
 
+        // A title losing a child must observe the tree before that child
+        // can become the direct SVG title at its destination.
+        for &old_parent in &old_parents {
+            self.title_children_changed(old_parent);
+        }
+
         self.doc.refresh_custom_form_associations();
         let new_parent = &mut self.doc.nodes[parent_id];
         new_parent.insert_damage(ALL_DAMAGE);
@@ -1252,6 +1263,9 @@ impl DocumentMutator<'_> {
         }
         self.selection_children_changed(parent_id);
         self.textarea_children_changed(parent_id);
+        if !child_ids.is_empty() {
+            self.title_nodes_inserted(parent_id, child_ids, index);
+        }
     }
 
     // Tree mutation methods (that defer to other methods)
