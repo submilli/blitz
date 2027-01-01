@@ -390,3 +390,25 @@ fn native_duplicate_names_fail_before_allocating_or_recording_mutations() {
     assert_eq!(document.attribute_node(new).unwrap().owner_element(), None);
     assert!(document.take_mutation_records().is_empty());
 }
+
+#[test]
+fn dom_attribute_names_retain_distinct_code_units() {
+    use crate::attribute_names::{key, text, validate};
+    let mut document = BaseDocument::new(Default::default());
+    let owner = element(&mut document);
+    for unit in [0xd800, 0xdc00, 0xdfff, 0xfffd, 0xe000] {
+        let raw = DomString::from_utf16(vec![b'x' as u16, unit]);
+        let name = document.attribute_name_for_dom_set(owner, &raw).unwrap();
+        document.mutate().set_attribute(owner, name.clone(), "v");
+        assert_eq!(text(&name.local), raw);
+        assert_eq!(crate::attribute_names::qualified_units(&name), 2);
+        assert_eq!(validate("urn:test", &raw).unwrap().local, name.local);
+        let html = crate::serialize::outer_html(document.get_node(owner).unwrap());
+        assert!(html.to_utf16().windows(2).any(|w| w == [120, unit]));
+    }
+    assert_eq!(document.attribute_names(owner).len(), 5);
+    let forged = DomString::from("x\0\u{e000}");
+    assert!(document.attribute_name_for_dom_set(owner, &forged).is_err());
+    assert!(document.attribute_by_name(owner, &key(&forged)).is_none());
+    assert_eq!(text(&key(&forged)), forged);
+}

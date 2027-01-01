@@ -348,25 +348,28 @@ fn write_attribute_name<S: Sink>(
     name: &markup5ever::QualName,
     out: &mut S,
 ) -> Result<(), S::Error> {
-    if name.ns == ns!() {
-        out.push_str(&name.local)?;
-    } else if name.ns == ns!(xml) {
+    if name.ns == ns!(xml) {
         out.push_str("xml:")?;
-        out.push_str(&name.local)?;
     } else if name.ns == ns!(xmlns) {
         if name.local != local_name!("xmlns") {
             out.push_str("xmlns:")?;
         }
-        out.push_str(&name.local)?;
     } else if name.ns == ns!(xlink) {
         out.push_str("xlink:")?;
-        out.push_str(&name.local)?;
+    } else if name.ns != ns!()
+        && let Some(prefix) = &name.prefix
+    {
+        write_attribute_part(prefix, out)?;
+        out.push(':')?;
+    }
+    write_attribute_part(&name.local, out)
+}
+
+fn write_attribute_part<S: Sink>(part: &str, out: &mut S) -> Result<(), S::Error> {
+    if part.contains('\0') {
+        out.push_dom(&crate::attribute_names::text(part))?;
     } else {
-        if let Some(prefix) = &name.prefix {
-            out.push_str(prefix)?;
-            out.push(':')?;
-        }
-        out.push_str(&name.local)?;
+        out.push_str(part)?;
     }
     Ok(())
 }

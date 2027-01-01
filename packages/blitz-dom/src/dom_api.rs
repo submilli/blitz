@@ -454,10 +454,26 @@ impl BaseDocument {
         if !is_valid_attribute_name(name) {
             return Err(DomError::InvalidCharacter);
         }
-        Ok(match self.attribute_by_name(id, name) {
+        Ok(self.resolve_attribute_key(id, name))
+    }
+
+    /// Resolve a DOMString without merging unpaired surrogates with U+FFFD.
+    pub fn attribute_name_for_dom_set(
+        &self,
+        id: NodeId,
+        name: &crate::DomString,
+    ) -> Result<QualName, DomError> {
+        if !is_valid_attribute_name(name.as_str_lossy()) {
+            return Err(DomError::InvalidCharacter);
+        }
+        Ok(self.resolve_attribute_key(id, &crate::attribute_names::key(name)))
+    }
+
+    fn resolve_attribute_key(&self, id: NodeId, name: &str) -> QualName {
+        match self.attribute_by_name(id, name) {
             Some(existing) => existing.name.clone(),
             None => QualName::new(None, ns!(), self.normalize_attribute_name(id, name).into()),
-        })
+        }
     }
 
     /// HTML semantic attributes always belong to the empty namespace. Generic

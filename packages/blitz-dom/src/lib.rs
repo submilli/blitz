@@ -51,6 +51,7 @@ pub use attribute_nodes::{AttributeId, AttributeNode, AttributeNodeError, NodeId
 pub mod document_scripts;
 mod element_filter;
 pub use element_filter::{DocumentCollection, ElementFilter};
+pub mod attribute_names;
 #[cfg(test)]
 mod font_precedence_tests;
 pub mod foreign_import;
