@@ -118,6 +118,7 @@ fn svg_title_uses_first_direct_svg_child_and_inserts_before_other_children() {
     let mut doc = document();
     let d = doc.mutate().create_document_node();
     let root = element(&mut doc, "svg", true);
+    doc.mutate().document_metadata_mut(d).document_type = crate::DocumentType::Svg;
     let group = element(&mut doc, "g", true);
     let nested = element(&mut doc, "title", true);
     doc.mutate().append_children(group, &[nested]);
@@ -431,4 +432,71 @@ fn moving_svg_title_out_of_html_title_notifies_before_insertion() {
         .unwrap();
     assert_eq!(doc.get_node(root).unwrap().children.len(), 3);
     assert!(doc.get_node(s).unwrap().children.is_empty());
+}
+
+fn mixed_titles(doc: &mut BaseDocument, value: &str) -> (NodeId, NodeId, NodeId) {
+    let d = html(doc, None);
+    let old = doc.get_node(d).unwrap().children.last().copied().unwrap();
+    doc.mutate().remove_node(old);
+    let root = element(doc, "svg", true);
+    let s = element(doc, "title", true);
+    let h = element(doc, "title", false);
+    doc.mutate().append_children(d, &[root]);
+    doc.mutate().set_text_content(s, value);
+    assert_eq!(units(doc, d, 0), Some(vec![]));
+    doc.mutate().append_children(root, &[s, h]);
+    (d, s, h)
+}
+
+#[test]
+fn mixed_title_snapshot_survives_transfer_without_retaining_its_source() {
+    let mut doc = document();
+    let (d, s, h) = mixed_titles(&mut doc, " a\t b ");
+    assert_eq!(units(&doc, d, 2), None);
+    doc.mutate().set_text_content(s, "changed");
+    doc.mutate()
+        .try_set_document_title(d, "write".into())
+        .unwrap();
+    assert_eq!(doc.get_node(s).unwrap().text_content(), "write");
+    assert_eq!(doc.document_title_with_limit(d, 3), Some("a b".into()));
+    doc.mutate().remove_node(s);
+    doc.take_moved_svg_titles(&std::collections::HashMap::from([(
+        s,
+        NodeId::from_u64(42),
+    )]));
+    doc.reclaim_detached_nodes(&[d]);
+    assert!(doc.get_node(s).is_none());
+    doc.mutate().set_text_content(h, "notify");
+    assert_eq!(doc.document_title_with_limit(d, 3), Some("a b".into()));
+}
+
+#[test]
+fn mixed_title_snapshots_share_capacity_and_recover_after_replacement_and_sweep() {
+    let mut doc = document();
+    let (first, s, h) = mixed_titles(&mut doc, &"x".repeat(SNAPSHOT_UNITS));
+    let (second, _, notify) = mixed_titles(&mut doc, "y");
+    assert_eq!(doc.document_title_with_limit(second, 1), None);
+    doc.mutate().set_text_content(s, "short");
+    doc.mutate().set_text_content(h, "refresh");
+    assert_eq!(
+        doc.document_title_with_limit(first, 5),
+        Some("short".into())
+    );
+    doc.mutate().set_text_content(notify, "retry");
+    assert_eq!(doc.document_title_with_limit(second, 1), Some("y".into()));
+    assert_eq!(doc.title_snapshots.used, 6);
+
+    // The second document now holds one unit. A full-size replacement
+    // must discard the first document's old value and its charge.
+    doc.mutate().set_text_content(s, "x".repeat(SNAPSHOT_UNITS));
+    doc.mutate().set_text_content(h, "over capacity");
+    assert_eq!(doc.document_title_with_limit(first, 5), None);
+    assert_eq!(doc.title_snapshots.used, 1);
+    doc.mutate().set_text_content(s, "ok");
+    doc.mutate().set_text_content(h, "recover");
+    assert_eq!(doc.document_title_with_limit(first, 2), Some("ok".into()));
+    doc.reclaim_detached_nodes(&[second]);
+    assert_eq!(doc.title_snapshots.used, 1);
+    doc.reclaim_detached_nodes(&[]);
+    assert_eq!(doc.title_snapshots.used, 0);
 }

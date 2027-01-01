@@ -233,6 +233,7 @@ pub struct BaseDocument {
     /// There is no way to create the tree - publicly or privately - that would invalidate that invariant.
     pub(crate) nodes: Box<NodeTree>,
     pub(crate) node_limit: usize,
+    pub(crate) title_snapshots: crate::document_title::TitleSnapshots,
     pub(crate) resource_roots: crate::resource_roots::ResourceRoots,
 
     /// The id of the root node (a Document node)
@@ -522,6 +523,7 @@ impl BaseDocument {
 
             guard,
             nodes,
+            title_snapshots: Default::default(),
             node_limit: config
                 .node_limit
                 .unwrap_or(crate::DEFAULT_NODE_LIMIT)
@@ -1088,6 +1090,7 @@ impl BaseDocument {
                 .write()
                 .retain(|key, _| key.node != opaque);
         }
+        self.title_snapshots.remove(node_id);
         self.nodes.remove(node_id)
     }
 

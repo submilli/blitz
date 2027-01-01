@@ -24,6 +24,32 @@ pub(crate) enum SvgTitleTarget {
     HtmlAtInsertion(NodeId),
 }
 
+// One adapter-sized output across the arena, independent of DOM text.
+// A failed notification must report a limit error, never an older value.
+const SNAPSHOT_UNITS: usize = 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct TitleSnapshots {
+    values: std::collections::HashMap<NodeId, Option<Box<[u16]>>>,
+    used: usize,
+}
+
+impl TitleSnapshots {
+    pub(crate) fn remove(&mut self, document: NodeId) {
+        if let Some(Some(value)) = self.values.remove(&document) {
+            self.used -= value.len();
+        }
+    }
+
+    fn read(&self, document: NodeId, limit: usize) -> Option<DomString> {
+        let Some(entry) = self.values.get(&document) else {
+            return Some(DomString::default());
+        };
+        let units = entry.as_ref()?;
+        (units.len() <= limit).then(|| DomString::from_utf16(units.to_vec()))
+    }
+}
+
 impl BaseDocument {
     /// A later HTML title notification can invalidate a foreign registration
     /// before its target returns or the embedder next builds its GC graph.
@@ -104,26 +130,45 @@ impl BaseDocument {
         }
     }
 
-    fn title_for_read(&self, document: NodeId) -> Option<NodeId> {
-        if let crate::NodeData::Document(data) = &self.get_node(document)?.data
-            && let SvgTitleTarget::HtmlAtInsertion(id) = data.svg_title_target
-            && self.title_name_is(self.document_title_root(document)?, ns!(svg), "svg")
-        {
-            return (self.tree_root(id) == document).then_some(id);
+    fn snapshot_title(&mut self, document: NodeId, title: NodeId) {
+        self.title_snapshots.remove(document);
+        let available = SNAPSHOT_UNITS - self.title_snapshots.used;
+        let value = self
+            .normalized_title(title, available)
+            .map(Vec::into_boxed_slice);
+        if let Some(units) = &value {
+            self.title_snapshots.used += units.len();
         }
-        self.document_title_element(document)
+        self.title_snapshots.values.insert(document, value);
     }
 
     /// Admit the normalized output, including a pending collapsed space, before
     /// appending any code units. Ignored descendants never allocate text output.
+    ///
+    /// In non-SVG documents with SVG roots, read the last HTML title
+    /// notification (initially empty), even after its SVG target moves.
+    /// If the arena could not retain that value, return None until a new
+    /// notification succeeds. Freeing space cannot reconstruct past text.
     pub fn document_title_with_limit(
         &self,
         document: NodeId,
         max_units: usize,
     ) -> Option<DomString> {
-        let Some(title) = self.title_for_read(document) else {
+        let root = self.document_title_root(document);
+        if self.title_snapshots.values.contains_key(&document)
+            || root.is_some_and(|id| self.title_name_is(id, ns!(svg), "svg"))
+                && self.document_metadata(document).document_type != crate::DocumentType::Svg
+        {
+            return self.title_snapshots.read(document, max_units);
+        }
+        let Some(title) = self.document_title_element(document) else {
             return Some(DomString::default());
         };
+        self.normalized_title(title, max_units)
+            .map(DomString::from_utf16)
+    }
+
+    fn normalized_title(&self, title: NodeId, max_units: usize) -> Option<Vec<u16>> {
         let mut output = Vec::new();
         let mut pending_space = false;
         for &child in &self.nodes[title].children {
@@ -147,7 +192,7 @@ impl BaseDocument {
                 pending_space = false;
             }
         }
-        Some(DomString::from_utf16(output))
+        Some(output)
     }
 
     /// No mutation occurs while inspecting this plan. Callers must use it without
@@ -216,6 +261,15 @@ impl BaseDocument {
 
 impl DocumentMutator<'_> {
     pub(crate) fn title_children_changed(&mut self, parent: NodeId) {
+        if !self.doc.title_snapshots.values.is_empty() {
+            let document = self.doc.node_document(parent);
+            if let crate::NodeData::Document(data) = &self.doc.nodes[document].data
+                && let SvgTitleTarget::HtmlAtInsertion(id) = data.svg_title_target
+                && self.doc.tree_root(id) != document
+            {
+                self.doc.title_snapshots.remove(document);
+            }
+        }
         if self.doc.title_name_is(parent, ns!(html), "title") {
             self.register_mixed_title(parent, 0..0);
         }
@@ -245,17 +299,21 @@ impl DocumentMutator<'_> {
         let Some(root) = self.doc.document_title_root(document) else {
             return;
         };
+        if self.doc.tree_root(parent) != document {
+            return;
+        }
         if !self.doc.title_name_is(root, ns!(svg), "svg")
             || self.doc.document_metadata(document).document_type == crate::DocumentType::Svg
-            || self.doc.tree_root(parent) != document
         {
+            self.doc.title_snapshots.remove(document);
             return;
         }
         if parent == document {
-            if let Some(html) = self.doc.first_html_title(root)
-                && let crate::NodeData::Document(data) = &mut self.doc.nodes[document].data
-            {
-                data.svg_title_target = SvgTitleTarget::HtmlAtInsertion(html);
+            if let Some(html) = self.doc.first_html_title(root) {
+                self.doc.snapshot_title(document, html);
+                if let crate::NodeData::Document(data) = &mut self.doc.nodes[document].data {
+                    data.svg_title_target = SvgTitleTarget::HtmlAtInsertion(html);
+                }
             }
             return;
         }
@@ -266,6 +324,9 @@ impl DocumentMutator<'_> {
             .enumerate()
             .find(|(i, id)| !hidden.contains(i) && self.doc.title_name_is(**id, ns!(svg), "title"))
             .map_or(SvgTitleTarget::None, |(_, &id)| SvgTitleTarget::Local(id));
+        if let SvgTitleTarget::Local(title) = target {
+            self.doc.snapshot_title(document, title);
+        }
         if let crate::NodeData::Document(data) = &mut self.doc.nodes[document].data {
             data.svg_title_target = target;
         }

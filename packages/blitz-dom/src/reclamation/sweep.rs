@@ -37,6 +37,7 @@ impl BaseDocument {
         self.prune_reclaimed_indexes(&live);
         self.prune_attribute_records_for_tree(&live);
         for &id in &dead {
+            self.title_snapshots.remove(id);
             self.parser_forms.remove(id);
             self.event_listeners.remove_target(EventTargetId::Node(id));
         }
