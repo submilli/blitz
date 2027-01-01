@@ -35,6 +35,7 @@ impl Store {
         &mut self,
         owner: NodeId,
         name: QualName,
+        facade: QualName,
         limit: usize,
     ) -> Result<AttributeId, Error> {
         if let Some(id) = self.find(owner, &name) {
@@ -42,8 +43,8 @@ impl Store {
         }
         self.admit(limit)?;
         let id = self.records.insert(AttributeNode {
-            name: name.clone(),
-            location: Location::Attached(owner),
+            name: facade,
+            location: Location::Attached(owner, name.clone()),
         });
         self.attached.insert((owner, name), id);
         Ok(id)
@@ -86,21 +87,26 @@ impl Store {
         }
     }
 
-    pub(super) fn attach(&mut self, id: AttributeId, owner: NodeId) -> Result<(), Error> {
+    pub(super) fn attach(
+        &mut self,
+        id: AttributeId,
+        owner: NodeId,
+        name: QualName,
+    ) -> Result<(), Error> {
         let record = self.records.get(id).ok_or(Error::InvalidAttribute)?;
-        if let Location::Attached(previous) = record.location {
+        if let Location::Attached(previous, _) = record.location {
             return if previous == owner {
                 Ok(())
             } else {
                 Err(Error::InUse)
             };
         }
-        let key = (owner, record.name.clone());
+        let key = (owner, name.clone());
         if self.attached.contains_key(&key) {
             return Err(Error::InUse);
         }
         let record = self.records.get_mut(id).ok_or(Error::InvalidAttribute)?;
-        record.location = Location::Attached(owner);
+        record.location = Location::Attached(owner, name);
         self.attached.insert(key, id);
         Ok(())
     }
@@ -123,7 +129,7 @@ impl Store {
             .iter()
             .filter_map(|(id, record)| {
                 let owner = match record.location {
-                    Location::Attached(owner) => owner,
+                    Location::Attached(owner, _) => owner,
                     Location::Detached { document, .. } => document,
                 };
                 (!live.contains(&owner)).then_some(id)
@@ -138,8 +144,8 @@ impl Store {
         let Some(record) = self.records.remove(id) else {
             return;
         };
-        if let Location::Attached(owner) = record.location {
-            let key = (owner, record.name);
+        if let Location::Attached(owner, name) = record.location {
+            let key = (owner, name);
             if self.attached.get(&key) == Some(&id) {
                 self.attached.remove(&key);
             }

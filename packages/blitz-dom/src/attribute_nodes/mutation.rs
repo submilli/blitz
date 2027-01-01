@@ -23,7 +23,7 @@ impl BaseDocument {
             }
             return Err(Error::InvalidAttribute);
         };
-        let name = record.name.clone();
+        let name = record.element_name().clone();
         if !self
             .get_node(owner)
             .and_then(|node| node.element_data())
@@ -53,7 +53,7 @@ impl BaseDocument {
         if record.owner_element() != Some(owner) {
             return Err(Error::NotFound);
         }
-        let name = record.name.clone();
+        let name = record.element_name().clone();
         self.mutate().clear_attribute(owner, name);
         Ok(id)
     }
@@ -116,37 +116,22 @@ impl BaseDocument {
         let previous = self.attribute_to_replace(owner, &name)?;
         let old_id = previous
             .as_ref()
-            .map(|(_, name, _)| self.try_ensure_attribute_node(owner, name, limit))
+            .map(|(name, _)| self.try_ensure_attribute_node(owner, name, limit))
             .transpose()?
             .flatten();
         let mut mutator = self.mutate();
-        if let Some((index, old_name, old_value)) = previous {
-            if old_name != name {
-                // Namespace/local name are unchanged, so this only replaces the
-                // prefix. Snapshot before changing the native qualified name;
-                // the following normal set emits one value-change reaction.
-                if mutator
-                    .doc
-                    .get_node(owner)
-                    .is_some_and(|node| node.flags.is_in_document())
-                {
-                    mutator.doc.snapshot_node(owner);
-                }
-                let attribute = mutator
-                    .doc
-                    .nodes
-                    .get_mut(owner)
-                    .and_then(|node| node.element_data_mut())
-                    .and_then(|element| element.attrs.get_mut(index))
-                    .expect("index selected from the unchanged native attribute list");
-                attribute.name = name.clone();
-            }
+        // The element keeps its qualified name and position. Only the
+        // attached Attr identity and the value change.
+        let key = if let Some((old_name, old_value)) = previous {
             mutator
                 .doc
                 .detach_attribute_record(owner, &old_name, &old_value);
-        }
-        mutator.set_attribute(owner, name, value);
-        mutator.doc.attribute_nodes.attach(id, owner)?;
+            old_name
+        } else {
+            name
+        };
+        mutator.set_attribute(owner, key.clone(), value);
+        mutator.doc.attribute_nodes.attach(id, owner, key)?;
         Ok(old_id)
     }
 
@@ -166,17 +151,18 @@ impl BaseDocument {
         &self,
         owner: NodeId,
         name: &QualName,
-    ) -> Result<Option<(usize, QualName, DomString)>, Error> {
+    ) -> Result<Option<(QualName, DomString)>, Error> {
         let element = self
             .get_node(owner)
             .and_then(|node| node.element_data())
             .ok_or(Error::InvalidNode)?;
-        let mut matching = element.attrs().iter().enumerate().filter(|(_, attribute)| {
-            attribute.name.ns == name.ns && attribute.name.local == name.local
-        });
+        let mut matching = element
+            .attrs()
+            .iter()
+            .filter(|attribute| attribute.name.ns == name.ns && attribute.name.local == name.local);
         let previous = matching
             .next()
-            .map(|(index, attribute)| (index, attribute.name.clone(), attribute.value.clone()));
+            .map(|attribute| (attribute.name.clone(), attribute.value.clone()));
         // Raw native construction can contain duplicate namespace/local names;
         // reject that invalid state before any mutation or facade allocation.
         if matching.next().is_some() {

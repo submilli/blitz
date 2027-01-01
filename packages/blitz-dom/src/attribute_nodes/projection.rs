@@ -8,6 +8,11 @@ impl BaseDocument {
         self.attribute_nodes.get(id)
     }
 
+    /// Find an attached facade by the element's exact qualified name.
+    pub fn attached_attribute_node(&self, owner: NodeId, name: &QualName) -> Option<AttributeId> {
+        self.attribute_nodes.find(owner, name)
+    }
+
     pub fn attribute_node_count(&self) -> usize {
         self.attribute_nodes.len()
     }
@@ -15,7 +20,9 @@ impl BaseDocument {
     /// Attached attributes follow their element's current node document.
     pub fn attribute_node_document(&self, id: AttributeId) -> Option<NodeId> {
         match &self.attribute_nodes.get(id)?.location {
-            Location::Attached(owner) => self.get_node(*owner).map(|_| self.node_document(*owner)),
+            Location::Attached(owner, _) => {
+                self.get_node(*owner).map(|_| self.node_document(*owner))
+            }
             Location::Detached { document, .. } => self.get_node(*document).map(|_| *document),
         }
     }
@@ -24,12 +31,12 @@ impl BaseDocument {
         let record = self.attribute_nodes.get(id)?;
         match &record.location {
             Location::Detached { value, .. } => Some(value),
-            Location::Attached(owner) => self
+            Location::Attached(owner, _) => self
                 .get_node(*owner)?
                 .element_data()?
                 .attrs()
                 .iter()
-                .find(|attribute| attribute.name == record.name)
+                .find(|attribute| attribute.name == *record.element_name())
                 .map(|attribute| &attribute.value),
         }
     }
@@ -40,6 +47,27 @@ impl BaseDocument {
         &mut self,
         owner: NodeId,
         name: &QualName,
+        limit: usize,
+    ) -> Result<Option<AttributeId>, Error> {
+        self.ensure_named_attribute(owner, name, name, limit)
+    }
+
+    /// Restore a live facade on an imported element during cross-arena adoption.
+    pub fn try_transfer_attribute_node(
+        &mut self,
+        owner: NodeId,
+        source: &AttributeNode,
+        limit: usize,
+    ) -> Result<Option<AttributeId>, Error> {
+        source.owner_element().ok_or(Error::InvalidAttribute)?;
+        self.ensure_named_attribute(owner, source.element_name(), source.name(), limit)
+    }
+
+    fn ensure_named_attribute(
+        &mut self,
+        owner: NodeId,
+        name: &QualName,
+        facade: &QualName,
         limit: usize,
     ) -> Result<Option<AttributeId>, Error> {
         let element = self
@@ -54,7 +82,7 @@ impl BaseDocument {
             return Ok(None);
         }
         self.attribute_nodes
-            .ensure(owner, name.clone(), limit)
+            .ensure(owner, name.clone(), facade.clone(), limit)
             .map(Some)
     }
 
@@ -97,7 +125,7 @@ impl BaseDocument {
         self.attribute_nodes
             .iter()
             .map(|(id, record)| match record.location {
-                Location::Attached(owner) => (id, owner, true),
+                Location::Attached(owner, _) => (id, owner, true),
                 Location::Detached { document, .. } => (id, document, false),
             })
     }
@@ -130,7 +158,7 @@ impl BaseDocument {
                             .map_or(0, |prefix| prefix.as_ref().encode_utf16().count()),
                     );
                 let value = match &record.location {
-                    Location::Attached(_) => 0,
+                    Location::Attached(..) => 0,
                     Location::Detached { value, .. } => value.utf16_len_bound(),
                 };
                 units.saturating_add(name).saturating_add(value)

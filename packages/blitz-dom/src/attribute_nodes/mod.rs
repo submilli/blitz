@@ -29,7 +29,7 @@ pub struct AttributeNode {
 
 #[derive(Debug)]
 enum Location {
-    Attached(NodeId),
+    Attached(NodeId, QualName),
     Detached { document: NodeId, value: DomString },
 }
 
@@ -38,9 +38,18 @@ impl AttributeNode {
         &self.name
     }
 
+    /// Chrome preserves the element's original prefix when an Attr with the
+    /// same namespace and local name replaces it. Detached nodes use their own name.
+    pub fn element_name(&self) -> &QualName {
+        match &self.location {
+            Location::Attached(_, key) => key,
+            Location::Detached { .. } => &self.name,
+        }
+    }
+
     pub fn owner_element(&self) -> Option<NodeId> {
         match self.location {
-            Location::Attached(owner) => Some(owner),
+            Location::Attached(owner, _) => Some(owner),
             Location::Detached { .. } => None,
         }
     }

@@ -125,16 +125,47 @@ fn prefix_replacement_preserves_position_and_records_one_value_change() {
         document.try_attach_attribute_node(owner, new, 32).unwrap(),
         Some(old)
     );
-    assert_eq!(document.attribute_names(owner), ["id", "new:x", "title"]);
+    assert_eq!(document.attribute_names(owner), ["id", "old:x", "title"]);
     assert_eq!(document.attribute_node(old).unwrap().name(), &old_name);
     assert_eq!(document.attribute_node(new).unwrap().name(), &new_name);
     assert_eq!(value(&document, old), "before");
+    assert_eq!(ensured(&mut document, owner, &old_name), new);
+    assert_eq!(value(&document, new), "after");
     let changes = document.take_mutation_records();
     assert_eq!(changes.len(), 1);
     assert!(
         matches!(&changes[0], MutationRecord::Attributes { target, name, namespace: Some(namespace), old_value: Some(old_value) }
         if *target == owner && name == "x" && namespace == "urn:test" && old_value == "before")
     );
+    document
+        .try_set_attribute_node_value(new, "changed".into())
+        .unwrap();
+    assert_eq!(document.attribute_names(owner), ["id", "old:x", "title"]);
+    let mut target = BaseDocument::new(Default::default());
+    let copy = element(&mut target);
+    target
+        .mutate()
+        .set_attribute(copy, old_name.clone(), "changed");
+    let moved = target
+        .try_transfer_attribute_node(copy, document.attribute_node(new).unwrap(), 32)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ensured(&mut target, copy, &old_name), moved);
+    assert_eq!(target.attribute_node(moved).unwrap().name(), &new_name);
+    assert_eq!(value(&target, moved), "changed");
+
+    document.try_remove_attribute_node(owner, new).unwrap();
+    assert_eq!(value(&document, new), "changed");
+    assert_eq!(document.attribute_names(owner), ["id", "title"]);
+    assert_eq!(document.attribute_node(new).unwrap().name(), &new_name);
+    document
+        .mutate()
+        .set_attribute(owner, old_name.clone(), "again");
+    document.try_attach_attribute_node(owner, new, 32).unwrap();
+    document.reclaim_attribute_nodes(&[]);
+    let fresh = ensured(&mut document, owner, &old_name);
+    assert_ne!(fresh, new);
+    assert_eq!(value(&document, fresh), "changed");
 }
 
 #[test]

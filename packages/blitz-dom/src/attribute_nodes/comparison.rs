@@ -34,7 +34,7 @@ impl BaseDocument {
             let owner = left.anchor?;
             let attributes = self.get_node(owner)?.element_data()?.attrs();
             let index = |id| {
-                let name = self.attribute_node(id)?.name();
+                let name = self.attribute_node(id)?.element_name();
                 attributes
                     .iter()
                     .position(|attribute| attribute.name == *name)
