@@ -13,15 +13,13 @@ impl BaseDocument {
             .get(id)
             .ok_or(Error::InvalidAttribute)?;
         let Some(owner) = record.owner_element() else {
-            let record = self
-                .attribute_nodes
-                .get_mut(id)
-                .ok_or(Error::InvalidAttribute)?;
-            if let Location::Detached { value: stored, .. } = &mut record.location {
+            return self.attribute_nodes.update_location(id, |location| {
+                let Location::Detached { value: stored, .. } = location else {
+                    return Err(Error::InvalidAttribute);
+                };
                 *stored = value;
-                return Ok(());
-            }
-            return Err(Error::InvalidAttribute);
+                Ok(())
+            });
         };
         let name = record.element_name().clone();
         if !self
@@ -73,19 +71,17 @@ impl BaseDocument {
         if let Some(owner) = record.owner_element() {
             self.try_remove_attribute_node(owner, id)?;
         }
-        let record = self
-            .attribute_nodes
-            .get_mut(id)
-            .ok_or(Error::InvalidAttribute)?;
-        if let Location::Detached {
-            document: stored, ..
-        } = &mut record.location
-        {
+        self.attribute_nodes.update_location(id, |location| {
+            let Location::Detached {
+                document: stored, ..
+            } = location
+            else {
+                return Err(Error::InvalidAttribute);
+            };
             *stored = document;
-            Ok(id)
-        } else {
-            Err(Error::InvalidAttribute)
-        }
+            Ok(())
+        })?;
+        Ok(id)
     }
 
     /// Replace by namespace/local name, preserving the old position and facade.

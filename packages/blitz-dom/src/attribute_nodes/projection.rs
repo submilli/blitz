@@ -140,29 +140,7 @@ impl BaseDocument {
     /// Logical retained payload for embedder admission; attached values already
     /// belong to the element, while detached values need their own reservation.
     pub fn attribute_node_payload_units(&self) -> usize {
-        self.attribute_nodes
-            .iter()
-            .fold(0usize, |units, (_, record)| {
-                let name = record
-                    .name
-                    .local
-                    .as_ref()
-                    .encode_utf16()
-                    .count()
-                    .saturating_add(record.name.ns.as_ref().encode_utf16().count())
-                    .saturating_add(
-                        record
-                            .name
-                            .prefix
-                            .as_ref()
-                            .map_or(0, |prefix| prefix.as_ref().encode_utf16().count()),
-                    );
-                let value = match &record.location {
-                    Location::Attached(..) => 0,
-                    Location::Detached { value, .. } => value.utf16_len_bound(),
-                };
-                units.saturating_add(name).saturating_add(value)
-            })
+        self.attribute_nodes.payload_units()
     }
 
     pub(super) fn check_attribute_document(&self, id: NodeId) -> Result<(), Error> {

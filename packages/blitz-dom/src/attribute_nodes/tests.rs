@@ -412,3 +412,62 @@ fn dom_attribute_names_retain_distinct_code_units() {
     assert!(document.attribute_by_name(owner, &key(&forged)).is_none());
     assert_eq!(text(&key(&forged)), forged);
 }
+
+fn check_payload(document: &BaseDocument) {
+    let mut units = 0;
+    for (_, record) in document.attribute_nodes.iter() {
+        units += record.name.local.as_ref().encode_utf16().count();
+        units += record.name.ns.as_ref().encode_utf16().count();
+        if let Some(prefix) = &record.name.prefix {
+            units += prefix.as_ref().encode_utf16().count();
+        }
+        if let Location::Detached { value, .. } = &record.location {
+            units += value.utf16_len_bound();
+        }
+    }
+    assert_eq!(document.attribute_node_payload_units(), units);
+}
+
+#[test]
+fn payload_matches_recount_across_attribute_ownership_changes() {
+    let mut document = BaseDocument::new(Default::default());
+    let root = document.root_node().id;
+    let owner = element(&mut document);
+    let old_name = QualName::new(Some("old".into()), "urn:test".into(), "x".into());
+    document
+        .mutate()
+        .set_attribute(owner, old_name.clone(), "old value");
+    let old = ensured(&mut document, owner, &old_name);
+    check_payload(&document);
+    let new_name = QualName::new(Some("p".into()), "urn:test".into(), "x".into());
+    let new = document
+        .try_create_attribute_node(root, new_name, 2)
+        .unwrap();
+    check_payload(&document);
+    document
+        .try_set_attribute_node_value(new, "😀".into())
+        .unwrap();
+    check_payload(&document);
+    assert_eq!(
+        document.try_clone_attribute_node(new, root, 2),
+        Err(AttributeNodeError::Limit)
+    );
+    check_payload(&document);
+    assert_eq!(
+        document.try_attach_attribute_node(owner, new, 2).unwrap(),
+        Some(old)
+    );
+    check_payload(&document);
+    document
+        .try_set_attribute_node_value(new, "changed".into())
+        .unwrap();
+    check_payload(&document);
+    document.try_adopt_attribute_node(new, root).unwrap();
+    check_payload(&document);
+    document.try_attach_attribute_node(owner, old, 2).unwrap();
+    check_payload(&document);
+    document.reclaim_attribute_nodes(&[old]);
+    check_payload(&document);
+    document.reclaim_detached_nodes(&[]);
+    assert_eq!(document.attribute_node_payload_units(), 0);
+}

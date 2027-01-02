@@ -6,6 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct Store {
+    // SlotMap has 32-bit indices. Keep the sum exact even if repeated names
+    // exceed usize on Wasm, so removing a record recovers the correct total.
+    payload: u128,
     records: SlotMap<AttributeId, AttributeNode>,
     attached: HashMap<(NodeId, QualName), AttributeId>,
 }
@@ -19,8 +22,25 @@ impl Store {
         self.records.get(id)
     }
 
-    pub(super) fn get_mut(&mut self, id: AttributeId) -> Option<&mut AttributeNode> {
-        self.records.get_mut(id)
+    pub(super) fn payload_units(&self) -> usize {
+        usize::try_from(self.payload).unwrap_or(usize::MAX)
+    }
+
+    fn insert(&mut self, record: AttributeNode) -> AttributeId {
+        self.payload += record.payload_units();
+        self.records.insert(record)
+    }
+
+    pub(super) fn update_location(
+        &mut self,
+        id: AttributeId,
+        update: impl FnOnce(&mut Location) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let record = self.records.get_mut(id).ok_or(Error::InvalidAttribute)?;
+        let before = record.location.detached_units();
+        let result = update(&mut record.location);
+        self.payload = self.payload - before + record.location.detached_units();
+        result
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (AttributeId, &AttributeNode)> {
@@ -42,7 +62,7 @@ impl Store {
             return Ok(id);
         }
         self.admit(limit)?;
-        let id = self.records.insert(AttributeNode {
+        let id = self.insert(AttributeNode {
             name: facade,
             location: Location::Attached(owner, name.clone()),
         });
@@ -58,7 +78,7 @@ impl Store {
         limit: usize,
     ) -> Result<AttributeId, Error> {
         self.admit(limit)?;
-        Ok(self.records.insert(AttributeNode {
+        Ok(self.insert(AttributeNode {
             name,
             location: Location::Detached { document, value },
         }))
@@ -82,9 +102,10 @@ impl Store {
         let Some(id) = self.attached.remove(&(owner, name.clone())) else {
             return;
         };
-        if let Some(record) = self.records.get_mut(id) {
-            record.location = Location::Detached { document, value };
-        }
+        let _ = self.update_location(id, |location| {
+            *location = Location::Detached { document, value };
+            Ok(())
+        });
     }
 
     pub(super) fn attach(
@@ -105,8 +126,10 @@ impl Store {
         if self.attached.contains_key(&key) {
             return Err(Error::InUse);
         }
-        let record = self.records.get_mut(id).ok_or(Error::InvalidAttribute)?;
-        record.location = Location::Attached(owner, name);
+        self.update_location(id, |location| {
+            *location = Location::Attached(owner, name);
+            Ok(())
+        })?;
         self.attached.insert(key, id);
         Ok(())
     }
@@ -144,11 +167,35 @@ impl Store {
         let Some(record) = self.records.remove(id) else {
             return;
         };
+        self.payload -= record.payload_units();
         if let Location::Attached(owner, name) = record.location {
             let key = (owner, name);
             if self.attached.get(&key) == Some(&id) {
                 self.attached.remove(&key);
             }
+        }
+    }
+}
+
+impl AttributeNode {
+    fn payload_units(&self) -> u128 {
+        let units = |s: &str| s.encode_utf16().count() as u128;
+        units(self.name.local.as_ref())
+            + units(self.name.ns.as_ref())
+            + self
+                .name
+                .prefix
+                .as_ref()
+                .map_or(0, |prefix| units(prefix.as_ref()))
+            + self.location.detached_units()
+    }
+}
+
+impl Location {
+    fn detached_units(&self) -> u128 {
+        match self {
+            Self::Attached(..) => 0,
+            Self::Detached { value, .. } => value.utf16_len_bound() as u128,
         }
     }
 }
